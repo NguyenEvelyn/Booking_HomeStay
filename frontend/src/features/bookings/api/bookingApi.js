@@ -4,6 +4,7 @@ export const bookingApi = {
   quote: (payload) => apiClient('/bookings/quote', { method: 'POST', body: JSON.stringify(payload) }),
   mine: () => apiClient('/bookings/mine'),
   detail: (id) => apiClient(`/bookings/${id}`),
+  additionalCharges: (id) => apiClient(`/bookings/${id}/additional-charges`),
   updateContact: (id, payload) => apiClient(`/bookings/${id}/contact`, { method: 'PATCH', body: JSON.stringify(payload) }),
   serviceRequests: (id) => apiClient(`/bookings/${id}/service-requests`),
   createServiceRequest: (id, payload) => apiClient(`/bookings/${id}/service-requests`, { method: 'POST', body: JSON.stringify(payload) }),

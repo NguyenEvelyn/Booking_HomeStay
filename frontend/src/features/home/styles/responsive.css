@@ -662,6 +662,113 @@
     grid-template-columns: 1fr;
   }
 
+  /* Keep the guide carousel readable on phones: show one broad card at a time. */
+  .guide-section {
+    padding-top: 52px;
+    padding-bottom: 40px;
+  }
+
+  .guide-header {
+    align-items: flex-start;
+    gap: 14px;
+    margin-bottom: 22px;
+  }
+
+  .guide-title-block {
+    min-width: 0;
+  }
+
+  .guide-section h2 {
+    font-size: clamp(25px, 7vw, 32px);
+    line-height: 1.12;
+  }
+
+  .guide-arrows {
+    align-self: flex-end;
+  }
+
+  .guide-arrows .guide-all-link {
+    display: none;
+  }
+
+  .guide-arrow {
+    width: 36px;
+    height: 36px;
+  }
+
+  .post-track {
+    gap: 16px;
+    margin-right: -18px;
+    padding-right: 18px;
+  }
+
+  .post-card {
+    flex: 0 0 min(86vw, 360px);
+    height: auto;
+    min-height: 0;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .post-card-img {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1.45 / 1;
+    object-fit: cover;
+    border-radius: 16px;
+  }
+
+  .post-card-body {
+    min-height: 165px;
+    padding: 0 2px 8px;
+  }
+
+  .post-card-body h3 {
+    font-size: 18px;
+  }
+
+  .support-section {
+    min-height: 0;
+    margin-top: 48px;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 22px;
+    padding: 36px 20px;
+    background-position: center;
+    background-size: cover;
+  }
+
+  .support-copy,
+  .support-actions {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .support-section h2 {
+    max-width: 18ch;
+    font-size: clamp(25px, 7vw, 32px);
+    line-height: 1.16;
+    white-space: normal;
+    overflow-wrap: normal;
+  }
+
+  .support-actions {
+    gap: 12px;
+  }
+
+  .support-actions a,
+  .support-actions button {
+    box-sizing: border-box;
+    min-height: 64px;
+    padding: 8px 16px 8px 8px;
+  }
+
+  .support-actions button b,
+  .support-btn-text b {
+    font-size: 15px;
+  }
+
 
   .support-section,
   .home-footer {

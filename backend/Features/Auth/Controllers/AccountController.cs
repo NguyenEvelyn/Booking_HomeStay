@@ -12,7 +12,8 @@ using System.Security.Cryptography;
 namespace HomestayAuth.Api.Features.Auth.Controllers;
 
 [ApiController, Route("api/account"), Authorize]
-public sealed class AccountController(AppDbContext db, SupabaseStorageService storage, IDataProtectionProvider dataProtection) : ControllerBase
+public sealed class AccountController(AppDbContext db, SupabaseStorageService storage, IDataProtectionProvider dataProtection,
+    ILogger<AccountController> logger) : ControllerBase
 {
     private static readonly Regex PhonePattern = new(@"^0(3|5|7|8|9)\d{8}$", RegexOptions.Compiled);
     private readonly IDataProtector _travelDocumentProtector = dataProtection.CreateProtector("Tripio.Account.TravelDocument.v1");
@@ -87,7 +88,11 @@ public sealed class AccountController(AppDbContext db, SupabaseStorageService st
         if (user.TravelDocumentStorageConsentAt is not null && !string.IsNullOrWhiteSpace(user.ProtectedTravelDocumentNumber))
         {
             try { documentNumber = _travelDocumentProtector.Unprotect(user.ProtectedTravelDocumentNumber); }
-            catch (CryptographicException) { /* A lost or rotated key must not expose the stored cipher as plaintext. */ }
+            catch (CryptographicException exception)
+            {
+                // A lost or rotated key must not expose the stored cipher as plaintext; the guest simply re-enters the number.
+                logger.LogWarning(exception, "Không giải mã được số giấy tờ lưu trú của người dùng {UserId}; kiểm tra khóa Data Protection.", user.Id);
+            }
         }
 
         return Ok(new

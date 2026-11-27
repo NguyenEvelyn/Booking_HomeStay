@@ -28,12 +28,6 @@ builder.Logging.ClearProviders();
 builder.Logging.AddConsole();
 builder.Logging.AddDebug();
 
-var dataProtectionKeysPath = Path.Combine(builder.Environment.ContentRootPath, ".data-protection-keys");
-Directory.CreateDirectory(dataProtectionKeysPath);
-builder.Services.AddDataProtection()
-    .SetApplicationName("Tripio.Homestay")
-    .PersistKeysToFileSystem(new DirectoryInfo(dataProtectionKeysPath));
-
 var jwtSecret = Environment.GetEnvironmentVariable("JWT_SECRET");
 if (string.IsNullOrWhiteSpace(jwtSecret))
     throw new InvalidOperationException("Thiếu biến môi trường JWT_SECRET");
@@ -74,6 +68,13 @@ npgsqlSettings.KeepAlive = npgsqlSettings.KeepAlive > 0 ? npgsqlSettings.KeepAli
 npgsqlSettings.ConnectionIdleLifetime = Math.Min(npgsqlSettings.ConnectionIdleLifetime, 60);
 npgsqlSettings.Timeout = Math.Max(npgsqlSettings.Timeout, 15);
 connectionString = npgsqlSettings.ConnectionString;
+
+// Data Protection keys live in Postgres (see PostgresXmlRepository): the hosting disk is ephemeral, and losing the
+// keys makes every protected value (saved travel document numbers) unreadable. Keys from the old local folder are imported.
+builder.Services.AddDataProtection().SetApplicationName("Tripio.Homestay");
+builder.Services.Configure<Microsoft.AspNetCore.DataProtection.KeyManagement.KeyManagementOptions>(options =>
+    options.XmlRepository = new PostgresXmlRepository(connectionString,
+        Path.Combine(builder.Environment.ContentRootPath, ".data-protection-keys")));
 
 /*
  * The connection string is intentionally never logged: it contains credentials.
@@ -814,7 +815,7 @@ app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
     context.Response.ContentType = "application/json";
     await context.Response.WriteAsJsonAsync(new
     {
-        message = "Lỗi máy chủ.",
+        message = "Lỗi máy chủ khi xử lý yêu cầu. Hãy gửi mã TraceId cho bộ phận hỗ trợ.",
         traceId = context.TraceIdentifier
     });
 }));

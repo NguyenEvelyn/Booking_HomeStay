@@ -5,6 +5,10 @@ using Microsoft.EntityFrameworkCore;
 namespace HomestayAuth.Api.Features.Bookings;
 
 public sealed record VoucherQuote(long Id, string Code, string Name, decimal DiscountAmount, string FundedBy);
+public sealed record VoucherOption(long Id, string Code, string Name, string? Description, string DiscountType,
+    decimal DiscountValue, decimal? MaximumDiscount, decimal MinimumBookingAmount, DateTime ValidUntil,
+    long? HomestayId, string? HomestayName, string FundedBy, decimal DiscountAmount,
+    bool Eligible, bool WillApply, string? Reason);
 
 public sealed class VoucherService(AppDbContext db)
 {
@@ -18,6 +22,55 @@ public sealed class VoucherService(AppDbContext db)
                 || b.Status == BookingStatus.NoShow
                 || (b.Status == BookingStatus.Hold && b.HoldExpiresAt > now)
                 || (b.Status == BookingStatus.Cancelled && db.Cancellations.Any(c => c.BookingId == b.Id && c.CancelledBy == b.CustomerId)))));
+
+    public async Task<IReadOnlyList<VoucherOption>> Options(long homestayId, long? customerId, decimal eligibleAmount,
+        decimal promotionDiscount, bool allowWithDeal, DateTime now, CancellationToken cancellationToken = default)
+    {
+        var vouchers = await db.Vouchers.AsNoTracking()
+            .Where(x => x.Status == "Active" && x.IsPublic && x.ValidFrom <= now && x.ValidUntil >= now
+                && (!x.HomestayId.HasValue || x.HomestayId == homestayId))
+            .OrderBy(x => x.ValidUntil).ThenBy(x => x.Id).Take(50)
+            .Select(x => new { x.Id, x.Code, x.Name, x.Description, x.DiscountType, x.DiscountValue, x.MaximumDiscount,
+                x.MinimumBookingAmount, x.ValidUntil, x.HomestayId, x.FundedBy, x.UsageLimit, x.UsageLimitPerCustomer,
+                HomestayName = x.HomestayId == null ? null : db.Homestays.Where(h => h.Id == x.HomestayId).Select(h => h.Name).FirstOrDefault() })
+            .ToListAsync(cancellationToken);
+        if (vouchers.Count == 0) return [];
+
+        var ids = vouchers.Select(x => x.Id).ToArray();
+        var usageRows = await CountedUsages(now).Where(x => ids.Contains(x.VoucherId))
+            .GroupBy(x => x.VoucherId)
+            .Select(group => new {
+                Id = group.Key,
+                Count = group.Count(),
+                CustomerCount = customerId.HasValue ? group.Count(x => x.CustomerId == customerId.Value) : 0
+            }).ToListAsync(cancellationToken);
+        var usageById = usageRows.ToDictionary(x => x.Id);
+
+        return vouchers.Select(voucher =>
+        {
+            var usage = usageById.GetValueOrDefault(voucher.Id);
+            string? reason = null;
+            if (!allowWithDeal) reason = "Deal phút chót hiện tại không cho áp dụng thêm voucher.";
+            else if (eligibleAmount < voucher.MinimumBookingAmount)
+                reason = $"Cần booking từ {voucher.MinimumBookingAmount:N0}đ (còn thiếu {voucher.MinimumBookingAmount - eligibleAmount:N0}đ).";
+            else if (voucher.UsageLimit.HasValue && (usage?.Count ?? 0) >= voucher.UsageLimit.Value)
+                reason = "Voucher đã hết lượt sử dụng.";
+            else if (customerId.HasValue && (usage?.CustomerCount ?? 0) >= voucher.UsageLimitPerCustomer)
+                reason = "Bạn đã sử dụng hết số lượt của voucher này.";
+
+            var discount = voucher.DiscountType == "Percentage"
+                ? decimal.Round(eligibleAmount * voucher.DiscountValue / 100m, 0, MidpointRounding.AwayFromZero)
+                : voucher.DiscountValue;
+            if (voucher.MaximumDiscount.HasValue) discount = Math.Min(discount, voucher.MaximumDiscount.Value);
+            discount = Math.Clamp(discount, 0, eligibleAmount);
+            var eligible = reason is null;
+            var willApply = eligible && (allowWithDeal || discount >= promotionDiscount);
+            if (eligible && !willApply) reason = "Ưu đãi giá phòng hiện tại giảm nhiều hơn voucher này.";
+            return new VoucherOption(voucher.Id, voucher.Code, voucher.Name, voucher.Description, voucher.DiscountType,
+                voucher.DiscountValue, voucher.MaximumDiscount, voucher.MinimumBookingAmount, voucher.ValidUntil,
+                voucher.HomestayId, voucher.HomestayName, voucher.FundedBy, discount, eligible, willApply, reason);
+        }).ToArray();
+    }
 
     public async Task<(VoucherQuote? Quote, string? Error)> Validate(string? code, long homestayId, long? customerId,
         decimal eligibleAmount, DateTime now, CancellationToken cancellationToken = default)

@@ -291,6 +291,9 @@ export default function HomestayDetailPage({ id, initialSearch, user, onOpenHome
   const [paymentSecondsLeft, setPaymentSecondsLeft] = useState(15 * 60);
   const [priceQuote, setPriceQuote] = useState(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
+  const [voucherOptions, setVoucherOptions] = useState([]);
+  const [voucherPickerOpen, setVoucherPickerOpen] = useState(false);
+  const [voucherFeedback, setVoucherFeedback] = useState('');
   const [nightPricesExpanded, setNightPricesExpanded] = useState(false);
   const [galleryModalOpen, setGalleryModalOpen] = useState(false);
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
@@ -492,14 +495,28 @@ export default function HomestayDetailPage({ id, initialSearch, user, onOpenHome
       }).then((quote) => {
         if (active) {
           setPriceQuote(quote);
+          setVoucherOptions(quote.voucherOptions || []);
+          if (appliedVoucherCode) {
+            const selectedOption = (quote.voucherOptions || []).find(option => option.code === appliedVoucherCode);
+            if (quote.voucherCode === appliedVoucherCode) setVoucherFeedback(`Đã áp dụng ${appliedVoucherCode}.`);
+            else if (selectedOption?.eligible && !selectedOption.willApply) setVoucherFeedback(selectedOption.reason || 'Ưu đãi giá phòng hiện tại tốt hơn voucher này.');
+          }
           setOccupancyIssue(null);
           setBookingError('');
         }
       }).catch((quoteError) => {
         if (active) {
-          setPriceQuote(null);
-          setBookingError(quoteError.message);
-          setOccupancyIssue(quoteError.data?.suggestions ? { message: quoteError.message, suggestions: quoteError.data.suggestions } : null);
+          if (appliedVoucherCode) {
+            setVoucherFeedback(quoteError.message);
+            setAppliedVoucherCode('');
+            setQuoteLoading(true);
+            setBookingError('');
+            setOccupancyIssue(null);
+          } else {
+            setPriceQuote(null);
+            setBookingError(quoteError.message);
+            setOccupancyIssue(quoteError.data?.suggestions ? { message: quoteError.message, suggestions: quoteError.data.suggestions } : null);
+          }
         }
       }).finally(() => { if (active) setQuoteLoading(false); });
     }, 250);
@@ -693,6 +710,19 @@ export default function HomestayDetailPage({ id, initialSearch, user, onOpenHome
   const quotedExtraAdultTotal = priceQuote?.extraAdultFee ?? extraAdultTotal;
   const quotedChildFeeTotal = priceQuote?.extraChildFee ?? childFeeTotal;
   const quotedGrandTotal = priceQuote?.total ?? bookingGrandTotal;
+  const bestVoucher = voucherOptions
+    .filter(option => option.eligible && option.willApply)
+    .sort((a, b) => b.discountAmount - a.discountAmount)[0];
+  const applyVoucher = (code = voucherCode) => {
+    const normalized = code.trim().toUpperCase();
+    if (!normalized) return;
+    setBookingError('');
+    setVoucherFeedback('');
+    setVoucherCode(normalized);
+    setAppliedVoucherCode(normalized);
+    setVoucherPickerOpen(false);
+  };
+  const removeVoucher = () => { setAppliedVoucherCode(''); setVoucherCode(''); setVoucherFeedback(''); };
   const maximumRooms = Math.max(1, selectedRoomAvailableCount ?? selectedRoom?.availableRoomCount ?? 1);
   // A room type with a single physical room never offers a room-count choice.
   const singleRoomType = roomCalendarData?.totalRooms === 1;
@@ -775,7 +805,7 @@ export default function HomestayDetailPage({ id, initialSearch, user, onOpenHome
     if (!isDayUse && bookingNights < 1) { setBookingError('Ngày trả phòng phải sau ngày nhận phòng.'); return; }
     setBookingBusy(true); setBookingError('');
     try {
-      const quote = await bookingApi.quote({ roomTypeId: selectedRoom.id, checkInDate: arrival, checkOutDate: departure, adultCount, childCount, tallChildren: tallChildCount, smallChildren: Math.min(smallChildCount, childCount), quantity: roomQuantity, customerNote: null, dayUseHours: isDayUse ? dayUseHours : null, voucherCode: appliedVoucherCode || null });
+      const quote = await bookingApi.quote({ roomTypeId: selectedRoom.id, checkInDate: arrival, checkOutDate: departure, adultCount, childCount, tallChildren: tallChildCount, smallChildren: Math.min(smallChildCount, childCount), quantity: roomQuantity, customerNote: null, dayUseHours: isDayUse ? dayUseHours : null, paymentOption, voucherCode: appliedVoucherCode || null });
       setPriceQuote(quote); setPaymentExpiresAt(Date.now() + 15 * 60 * 1000); setPaymentSecondsLeft(15 * 60); setShowPaymentPage(true); window.scrollTo(0, 0);
     } catch (quoteError) { setBookingError(quoteError.message); setOccupancyIssue(quoteError.data?.suggestions ? { message: quoteError.message, suggestions: quoteError.data.suggestions } : null); }
     finally { setBookingBusy(false); }
@@ -796,6 +826,7 @@ export default function HomestayDetailPage({ id, initialSearch, user, onOpenHome
     if (!user) { setBookingError('Vui lòng đăng nhập tài khoản khách hàng trước khi đặt phòng.'); return; }
     if (!arrival || !departure) { setBookingError('Vui lòng chọn ngày nhận và trả phòng.'); return; }
     if (paymentSecondsLeft <= 0) { setBookingError('Thời gian giữ giá đã hết. Vui lòng quay lại kiểm tra phòng và giá.'); return; }
+    if (quoteLoading || !priceQuote) { setBookingError('Chưa xác nhận được giá và tình trạng phòng. Vui lòng cập nhật ngày đặt hoặc thử lại.'); return; }
     if (!guestInfo.firstName.trim() || !guestInfo.lastName.trim() || !guestInfo.email.trim() || !guestInfo.country) {
       setBookingError('Vui lòng điền đầy đủ thông tin bắt buộc của khách chính.');
       document.querySelector('.payment-guest-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -926,22 +957,26 @@ export default function HomestayDetailPage({ id, initialSearch, user, onOpenHome
             <div className="payment-grand-total"><span>Tổng tiền</span><strong>{money(quotedGrandTotal)}</strong></div>
             {(() => {
               const voucherBlocked = Boolean(priceQuote?.deal && !priceQuote.deal.allowVoucher);
-              const applyVoucher = () => { setBookingError(''); setAppliedVoucherCode(voucherCode.trim()); };
-              const removeVoucher = () => { setAppliedVoucherCode(''); setVoucherCode(''); };
               if (priceQuote?.voucherCode) return <div className="pay-voucher applied">
                 <i aria-hidden="true">%</i>
                 <span><b>{priceQuote.voucherCode}</b><small>{priceQuote.voucherName} · đã giảm {money(priceQuote.discountAmount)}</small></span>
-                <button type="button" onClick={removeVoucher}>Bỏ mã</button>
+                <button type="button" onClick={() => setVoucherPickerOpen(true)}>Đổi</button>
+                <button type="button" onClick={removeVoucher}>Bỏ</button>
               </div>;
               return <div className={`pay-voucher ${voucherBlocked ? 'blocked' : ''}`}>
-                <label htmlFor="voucher-code">Mã giảm giá</label>
+                <div className="pay-voucher-heading"><label htmlFor="voucher-code">Mã giảm giá</label><span>{voucherOptions.filter(option => option.eligible && option.willApply).length} voucher phù hợp</span></div>
                 {voucherBlocked
                   ? <small>Giá deal phút chót không áp dụng thêm voucher.</small>
                   : <form className="pay-voucher-input" onSubmit={(event) => { event.preventDefault(); if (voucherCode.trim() && !quoteLoading) applyVoucher(); }}>
-                    <input id="voucher-code" value={voucherCode} maxLength="50" placeholder="Nhập mã, vd. S20VC001" autoComplete="off" onChange={e=>setVoucherCode(e.target.value.toUpperCase())}/>
+                    <input id="voucher-code" value={voucherCode} maxLength="50" placeholder="Nhập mã voucher" autoComplete="off" onChange={e=>{setVoucherCode(e.target.value.toUpperCase());setVoucherFeedback('');}}/>
                     <button type="submit" disabled={!voucherCode.trim()||quoteLoading}>Áp dụng</button>
                   </form>}
-                {appliedVoucherCode && !quoteLoading && <button type="button" className="pay-voucher-clear" onClick={removeVoucher}>Bỏ mã {appliedVoucherCode}</button>}
+                <div className="pay-voucher-actions">
+                  <button type="button" className="pay-voucher-choose" disabled={voucherBlocked || quoteLoading} onClick={() => setVoucherPickerOpen(true)}>Chọn voucher <span aria-hidden="true">›</span></button>
+                  {appliedVoucherCode && !quoteLoading && <button type="button" className="pay-voucher-clear" onClick={removeVoucher}>Bỏ mã {appliedVoucherCode}</button>}
+                </div>
+                {voucherFeedback && <p className={`pay-voucher-feedback ${priceQuote?.voucherCode === appliedVoucherCode ? 'success' : ''}`} role="status">{voucherFeedback}</p>}
+                {bestVoucher && !voucherFeedback && <small className="pay-voucher-hint">Có thể áp dụng {bestVoucher.code} để giảm {money(bestVoucher.discountAmount)}.</small>}
               </div>;
             })()}
             {(() => {
@@ -970,12 +1005,41 @@ export default function HomestayDetailPage({ id, initialSearch, user, onOpenHome
               {paymentSecondsLeft<=0&&<p className="payment-readiness-expired">⚠ Thời gian giữ giá đã hết. Vui lòng quay lại kiểm tra phòng và giá.</p>}
             </div>
             {bookingError&&<div className="booking-error" role="alert">{bookingError}</div>}
-            <button disabled={bookingBusy||paymentSecondsLeft<=0} onClick={payWithVnPay}>{bookingBusy?'Đang kết nối VNPay...':paymentOption==='Full'?`Thanh toán ${money(quotedGrandTotal)} qua VNPay`:`Thanh toán cọc ${money(priceQuote?.depositAmount??quotedGrandTotal*.3)} qua VNPay`}</button>
+            <button disabled={bookingBusy||quoteLoading||!priceQuote||paymentSecondsLeft<=0} onClick={payWithVnPay}>{bookingBusy?'Đang kết nối VNPay...':quoteLoading?'Đang xác nhận giá và phòng…':!priceQuote?'Chưa thể xác nhận giá phòng':paymentOption==='Full'?`Thanh toán ${money(quotedGrandTotal)} qua VNPay`:`Thanh toán cọc ${money(priceQuote.depositAmount)} qua VNPay`}</button>
             <small>🔒 Giao dịch được bảo mật bởi VNPay</small>
           </aside>
         </div>
       </section>
       {showCancellationPolicy&&<div className="customer-modal-backdrop" role="presentation" onClick={()=>setShowCancellationPolicy(false)}><section className="customer-action-modal policy-modal" role="dialog" aria-modal="true" aria-label="Chính sách hủy và hoàn cọc" onClick={e=>e.stopPropagation()}><button className="modal-x" onClick={()=>setShowCancellationPolicy(false)}>×</button><small>CHÍNH SÁCH THANH TOÁN</small><h2>Hủy phòng và hoàn cọc</h2><p>Khoản hoàn cọc được tính theo thời điểm hủy và chính sách hiệu lực của homestay. Số tiền thực tế sẽ được backend tính lại tại thời điểm thanh toán.</p><button onClick={()=>setShowCancellationPolicy(false)}>Tôi đã hiểu</button></section></div>}
+      {voucherPickerOpen&&<div className="customer-modal-backdrop voucher-picker-backdrop" role="presentation" onClick={()=>setVoucherPickerOpen(false)}><section className="voucher-picker-dialog" role="dialog" aria-modal="true" aria-label="Chọn voucher" onClick={event=>event.stopPropagation()}>
+                <header className="voucher-picker-header"><div><small>ƯU ĐÃI CHO ĐƠN ĐẶT PHÒNG</small><h2>Chọn voucher</h2><p>Mỗi booking áp dụng tối đa một voucher. Giá cuối cùng sẽ được hệ thống xác nhận.</p></div><button type="button" aria-label="Đóng" onClick={()=>setVoucherPickerOpen(false)}>×</button></header>
+        <div className="voucher-picker-list">
+          {voucherOptions.length === 0 && <div className="voucher-picker-empty"><b>Chưa có voucher phù hợp</b><span>Voucher công khai khả dụng sẽ xuất hiện tại đây. Bạn vẫn có thể nhập mã riêng ở ô thanh toán.</span></div>}
+          {['Toàn hệ thống', 'Homestay này'].map((scope, scopeIndex) => {
+            const scoped = voucherOptions.filter(option => scopeIndex === 0 ? !option.homestayId : Boolean(option.homestayId));
+            if (!scoped.length) return null;
+            const ordered = [...scoped].sort((a, b) => {
+              const aCanApply = a.eligible && a.willApply;
+              const bCanApply = b.eligible && b.willApply;
+              return Number(bCanApply) - Number(aCanApply) || b.discountAmount - a.discountAmount || new Date(a.validUntil) - new Date(b.validUntil);
+            });
+            return <section className="voucher-picker-group" key={scope}><h3>{scope}</h3>{ordered.map(option => {
+              const canApply = option.eligible && option.willApply;
+              const offer = option.discountType === 'Percentage' ? `Giảm ${option.discountValue}%${option.maximumDiscount ? ` · tối đa ${money(option.maximumDiscount)}` : ''}` : `Giảm ${money(option.discountValue)}`;
+              return <article className={`voucher-option ${canApply ? '' : 'unavailable'}`} key={option.id}>
+                <div className="voucher-option-mark" aria-hidden="true">%</div>
+                <div className="voucher-option-content"><div className="voucher-option-title"><div><strong>{option.name}</strong><b>{offer}</b></div>{option.id === bestVoucher?.id && canApply && <span>Lựa chọn tốt nhất</span>}</div>
+                  <p className="voucher-option-code">Mã <b>{option.code}</b>{option.homestayName ? ` · ${option.homestayName}` : ' · Dùng toàn hệ thống'}</p>
+                  <p className="voucher-option-meta">Đơn tối thiểu {money(option.minimumBookingAmount)} · HSD {new Date(option.validUntil).toLocaleDateString('vi-VN')} · {option.fundedBy === 'Host' ? 'Host tài trợ' : 'Tripio tài trợ'}</p>
+                  {canApply ? <p className="voucher-option-reason positive">Giảm {money(option.discountAmount)} cho booking này</p> : <p className="voucher-option-reason">{option.reason || 'Voucher chưa áp dụng được cho booking này.'}</p>}
+                </div>
+                <button type="button" disabled={!canApply || quoteLoading} onClick={()=>applyVoucher(option.code)}>{canApply ? 'Dùng voucher' : 'Chưa đủ điều kiện'}</button>
+              </article>;
+            })}</section>;
+          })}
+        </div>
+        <footer className="voucher-picker-footer"><span>Voucher được kiểm tra lại khi xác nhận giá và tạo thanh toán.</span><button type="button" onClick={()=>setVoucherPickerOpen(false)}>Đóng</button></footer>
+      </section></div>}
     </main>;
   }
 

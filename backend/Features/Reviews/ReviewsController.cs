@@ -89,7 +89,6 @@ public sealed class ReviewsController(AppDbContext db, NotificationService notif
             return StatusCode(StatusCodes.Status403Forbidden, new { message = "Bạn không thể đánh giá homestay của chính mình." });
         if (booking.Status != BookingStatus.CheckedOut) return BadRequest(new { message = "Bạn chỉ có thể đánh giá sau khi kỳ lưu trú đã hoàn tất." });
         if (await db.Reviews.AnyAsync(x => x.BookingId == booking.Id)) return Conflict(new { message = "Đơn đặt phòng này đã được đánh giá." });
-        if (BookingRules.Today > booking.ReviewCreateUntil) return BadRequest(new { message = "Thời hạn đánh giá sau khi trả phòng đã kết thúc." });
         var now = DateTime.UtcNow; var review = new Review { BookingId = booking.Id, CustomerId = UserId, HomestayId = booking.HomestayId, Rating = request.Rating, Comment = string.IsNullOrWhiteSpace(request.Comment) ? null : request.Comment.Trim(), CleanlinessRating = request.CleanlinessRating, LocationRating = request.LocationRating, HostRating = request.HostRating, ValueRating = request.ValueRating, Status = "Visible", CreatedAt = now, UpdatedAt = now };
         db.Reviews.Add(review);
         var homestayName = await db.Homestays.Where(h => h.Id == booking.HomestayId).Select(h => h.Name).SingleAsync();

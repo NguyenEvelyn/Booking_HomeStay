@@ -169,6 +169,14 @@ var familyRoom = new HomestayAuth.Api.Domain.Entities.RoomType { Name = "Phòng 
 var stay = new BookingPricingService().Calculate(familyRoom, new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 3), 2, 3, 1, null, "Deposit", [],
     PolicyService.DefaultSnapshot(), new DateOnly(2026, 11, 1), party: new Party(2, 2, 1));
 Check(stay.ChildSurcharge == 300_000 && stay.Occupancy.Ok, "pricing: 1 extra tall child x 150,000 x 2 nights = 300,000; the small child is free");
+// Check-in / add-guests charge only what the booking did not already pay (room for 3, adult 200,000, tall child 150,000).
+decimal Due(Party paid, Party actual, int nights = 2) => OccupancyRules.ExtraGuestFeeDue(paid, actual, 1, 3, 200_000, 150_000, nights);
+Check(Due(new Party(2, 2, 1), new Party(2, 2, 1)) == 0, "check-in with the booked party charges nothing more (the extra tall child was paid online)");
+Check(Due(new Party(2, 2, 0), new Party(2, 3, 0)) == 300_000, "one more tall child at check-in pays only for that child");
+Check(Due(new Party(2, 2, 0), new Party(2, 1, 0)) == 0, "a smaller party is never charged (and not refunded here)");
+Check(Due(new Party(3, 0, 0), new Party(4, 0, 0)) == 400_000, "one more adult pays the adult fee");
+Check(Due(new Party(3, 3, 0), new Party(3, 4, 0), nights: 1) == 150_000, "a party beyond today's extra cap still counts as already paid");
+Check(OccupancyRules.Extras(new Party(4, 1, 2), 1, 3) == (1, 1), "extras: small children never count");
 
 // Top-K golden cases shared with ai/topk/model.test.mjs — change both together.
 var baselineWeights = HomestayAuth.Api.Features.Recommendations.RecommendationWeights.Baseline;

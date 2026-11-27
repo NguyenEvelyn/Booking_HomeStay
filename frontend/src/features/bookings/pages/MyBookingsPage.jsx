@@ -478,10 +478,22 @@ function ServiceRequestDialog({ booking, close, reload }) {
   const ref = useDialog(close);
   const [data, setData] = useState(null), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const [cart, setCart] = useState({}), [category, setCategory] = useState("all");
-  const [form, setForm] = useState({ requestedFor: "", note: "", doNotDisturb: false });
+  const [form, setForm] = useState({ requestedDate: booking.checkInDate?.slice(0, 10) || "", requestedTime: "14:00", note: "", doNotDisturb: false });
   const load = async () => { try { setData(await bookingApi.serviceRequests(booking.id)); } catch (e) { setError(e.message); } };
   useEffect(() => { load(); const timer=window.setInterval(load,20000); return()=>window.clearInterval(timer); }, [booking.id]);
-  const submit = async (e) => { e.preventDefault(); const choices=Object.entries(cart).filter(([,qty])=>qty>0); if(!choices.length){setError("Vui lòng chọn ít nhất một tiện ích.");return} setBusy(true); setError(""); try { await Promise.all(choices.map(([serviceId,quantity])=>bookingApi.createServiceRequest(booking.id,{...form,serviceId:Number(serviceId),quantity,requestedFor:form.requestedFor?new Date(form.requestedFor).toISOString():null}))); toast.success(`Đã gửi ${choices.length} tiện ích đến Host.`); setCart({}); setForm({requestedFor:"",note:"",doNotDisturb:false}); await load(); await reload(); } catch (x) { setError(x.message); } finally { setBusy(false); } };
+  const checkInDate = data?.checkInDate || booking.checkInDate?.slice(0, 10) || "";
+  const checkOutDate = data?.checkOutDate || booking.checkOutDate?.slice(0, 10) || checkInDate;
+  const slotsForDate = (day) => ["09:00", "11:00", "14:00", "16:00", "18:00"].filter((time) => {
+    if (day === checkInDate && data?.checkInTime && time < String(data.checkInTime).slice(0, 5)) return false;
+    if (day === checkOutDate && data?.checkOutTime && time > String(data.checkOutTime).slice(0, 5)) return false;
+    return true;
+  });
+  const timeSlots = slotsForDate(form.requestedDate);
+  useEffect(() => {
+    if (timeSlots.length && !timeSlots.includes(form.requestedTime))
+      setForm((current) => ({ ...current, requestedTime: timeSlots[0] }));
+  }, [data?.checkInTime, data?.checkOutTime, form.requestedDate]);
+  const submit = async (e) => { e.preventDefault(); const choices=Object.entries(cart).filter(([,qty])=>qty>0); if(!choices.length){setError("Vui lòng chọn ít nhất một tiện ích.");return} if(!form.requestedDate || !form.requestedTime){setError("Vui lòng chọn ngày và giờ mong muốn trong kỳ lưu trú.");return} setBusy(true); setError(""); try { const requestedFor = `${form.requestedDate}T${form.requestedTime}:00`; await Promise.all(choices.map(([serviceId,quantity])=>bookingApi.createServiceRequest(booking.id,{serviceId:Number(serviceId),quantity,requestedFor,note:form.note,doNotDisturb:form.doNotDisturb}))); toast.success(`Đã gửi ${choices.length} tiện ích đến Host.`); setCart({}); setForm({requestedDate:checkInDate,requestedTime:"14:00",note:"",doNotDisturb:false}); await load(); await reload(); } catch (x) { setError(x.message); } finally { setBusy(false); } };
   const confirmDone = async (id) => { try { await bookingApi.confirmServiceCompleted(id); toast.success("Đã xác nhận hoàn thành."); await load(); } catch (e) { toast.error(e.message); } };
   const respondProposal = async (id,accepted) => { try { await bookingApi.respondServiceProposal(id,accepted); toast.success(accepted?"Đã chấp nhận đề xuất.":"Đã từ chối đề xuất."); await load(); } catch(e){toast.error(e.message);} };
   const statusText = { Pending:"Chờ Host xác nhận", Approved:"Host đã xác nhận", Rejected:"Host từ chối", ChangeProposed:"Host đề xuất thay đổi", InProgress:"Đang thực hiện", HostCompleted:"Chờ bạn xác nhận", Completed:"Đã hoàn thành", Cancelled:"Đã hủy" };
@@ -502,7 +514,7 @@ function ServiceRequestDialog({ booking, close, reload }) {
   const setQuantity=(id,value)=>setCart(current=>({...current,[id]:Math.max(0,Math.min(20,value))}));
   return <div className="customer-modal-backdrop service-request-backdrop" onMouseDown={(e) => e.target === e.currentTarget && close()}><section ref={ref} className="customer-action-modal service-request-dialog" role="dialog" aria-modal="true" aria-labelledby="service-request-title"><button className="modal-x" onClick={close}>×</button><small>DỊCH VỤ TRONG KỲ NGHỈ</small><h2 id="service-request-title">Yêu cầu dịch vụ</h2><p>{booking.homestayName} · Mã đơn {booking.bookingCode}</p>
     {!data ? <div className="modal-skeleton" /> : <>
-      {data.canRequest && data.services.length > 0 && <form className="service-request-form service-marketplace" onSubmit={submit}><nav className="service-category-tabs" aria-label="Danh mục tiện ích">{categories.map(x=><button type="button" key={x.key} className={category===x.key?'active':''} onClick={()=>setCategory(x.key)}>{x.label}</button>)}</nav><fieldset className="service-choice-fieldset"><legend>Chọn thêm tiện ích</legend><div className="service-choice-grid">{visibleServices.map((x)=>{const[path,tone]=serviceVisual(x),quantity=cart[x.id]||0;return <article key={x.id} className={`service-choice-card ${tone} ${quantity?'selected':''}`}><button type="button" className="service-card-pick" aria-label={`Thêm ${x.name}`} onClick={()=>setQuantity(x.id,quantity?0:1)}><span className="service-choice-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d={path}/></svg></span><span className="service-choice-copy"><b>{x.name}</b><small>{x.description||'Yêu cầu thêm cho kỳ lưu trú'}</small><strong>{x.price?`${money(x.price)} / ${x.unit}`:'Miễn phí'}</strong></span></button>{quantity>0&&<div className="service-quantity" aria-label={`Số lượng ${x.name}`}><button type="button" aria-label="Giảm số lượng" onClick={()=>setQuantity(x.id,quantity-1)}>−</button><output>{quantity}</output><button type="button" aria-label="Tăng số lượng" onClick={()=>setQuantity(x.id,quantity+1)}>+</button></div>}</article>})}</div></fieldset>{selectedItems.length>0&&<div className="service-cart-summary"><div><span>Đã chọn {selectedItems.length} tiện ích</span><strong>{money(total)}</strong></div><p>{selectedItems.map(x=>`${x.name} × ${cart[x.id]}`).join(' · ')}</p></div>}<div className="service-form-row single"><label><span>Thời gian mong muốn cho các tiện ích</span><input type="datetime-local" value={form.requestedFor} onChange={(e)=>setForm({...form,requestedFor:e.target.value})}/></label></div><label><span>Ghi chú chung cho Host</span><textarea maxLength="1000" rows="3" value={form.note} onChange={(e)=>setForm({...form,note:e.target.value})} placeholder="Ví dụ: vui lòng chuẩn bị trước 14:00…"/></label><label className="service-check"><input type="checkbox" checked={form.doNotDisturb} onChange={(e)=>setForm({...form,doNotDisturb:e.target.checked})}/><span>Không vào phòng khi tôi vắng mặt</span></label><button className="service-submit" disabled={busy||!selectedItems.length}>{busy?"Đang gửi…":`Gửi ${selectedItems.length||''} tiện ích đến Host`}</button></form>}
+      {data.canRequest && data.services.length > 0 && <form className="service-request-form service-marketplace" onSubmit={submit}><nav className="service-category-tabs" aria-label="Danh mục tiện ích">{categories.map(x=><button type="button" key={x.key} className={category===x.key?'active':''} onClick={()=>setCategory(x.key)}>{x.label}</button>)}</nav><fieldset className="service-choice-fieldset"><legend>Chọn thêm tiện ích</legend><div className="service-choice-grid">{visibleServices.map((x)=>{const[path,tone]=serviceVisual(x),quantity=cart[x.id]||0;return <article key={x.id} className={`service-choice-card ${tone} ${quantity?'selected':''}`}><button type="button" className="service-card-pick" aria-label={`Thêm ${x.name}`} onClick={()=>setQuantity(x.id,quantity?0:1)}><span className="service-choice-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d={path}/></svg></span><span className="service-choice-copy"><b>{x.name}</b><small>{x.description||'Yêu cầu thêm cho kỳ lưu trú'}</small><strong>{x.price?`${money(x.price)} / ${x.unit}`:'Miễn phí'}</strong></span></button>{quantity>0&&<div className="service-quantity" aria-label={`Số lượng ${x.name}`}><button type="button" aria-label="Giảm số lượng" onClick={()=>setQuantity(x.id,quantity-1)}>−</button><output>{quantity}</output><button type="button" aria-label="Tăng số lượng" onClick={()=>setQuantity(x.id,quantity+1)}>+</button></div>}</article>})}</div></fieldset>{selectedItems.length>0&&<div className="service-cart-summary"><div><span>Đã chọn {selectedItems.length} tiện ích</span><strong>{money(total)}</strong></div><p>{selectedItems.map(x=>`${x.name} × ${cart[x.id]}`).join(' · ')}</p></div>}<section className="service-schedule" aria-labelledby="service-schedule-title"><div className="service-schedule-heading"><span className="service-schedule-icon" aria-hidden="true">◷</span><div><h3 id="service-schedule-title">Khi nào bạn cần dịch vụ?</h3><p>Chọn thời điểm nằm trong kỳ lưu trú của bạn.</p></div></div><div className="service-date-range"><span>THỜI GIAN LƯU TRÚ</span><strong>{date(checkInDate)} <i>→</i> {date(checkOutDate)}</strong></div><label className="service-date-label"><span>Ngày sử dụng</span><input type="date" min={checkInDate} max={checkOutDate} value={form.requestedDate} onChange={(e)=>{const requestedDate=e.target.value;const slots=slotsForDate(requestedDate);setForm({...form,requestedDate,requestedTime:slots.includes(form.requestedTime)?form.requestedTime:(slots[0]||"")})}}/></label><div className="service-time-picker"><span>Giờ mong muốn</span><div>{timeSlots.map((time)=><button type="button" key={time} className={form.requestedTime===time?'active':''} onClick={()=>setForm({...form,requestedTime:time})}>{time}</button>)}{!timeSlots.length&&<small>Không có khung giờ gợi ý cho ngày này; bạn có thể ghi thời gian mong muốn vào ghi chú.</small>}</div><small>Host sẽ xác nhận lại thời gian phục vụ.</small></div></section><label className="service-note-label"><span>Ghi chú cho Host <small>Không bắt buộc</small></span><textarea maxLength="1000" rows="3" value={form.note} onChange={(e)=>setForm({...form,note:e.target.value})} placeholder="Ví dụ: vui lòng dọn phòng khi tôi ra ngoài…"/></label><label className="service-check"><input type="checkbox" checked={form.doNotDisturb} onChange={(e)=>setForm({...form,doNotDisturb:e.target.checked})}/><span>Không vào phòng khi tôi vắng mặt</span></label><button className="service-submit" disabled={busy||!selectedItems.length||!form.requestedDate||!form.requestedTime}>{busy?"Đang gửi…":`Gửi ${selectedItems.length||''} tiện ích đến Host`}</button></form>}
       {!data.canRequest&&<p className="service-unavailable">Trạng thái đơn hiện tại chưa hỗ trợ gửi thêm yêu cầu.</p>}
       <div className="service-history"><h3>Yêu cầu của tôi</h3>{data.requests.map((x)=><article key={x.id}><div><strong>{x.title} × {x.quantity}</strong><span className={`service-status ${x.status.toLowerCase()}`}>{statusText[x.status] || x.status}</span></div><small>{x.requestedFor ? `Mong muốn: ${new Date(x.requestedFor).toLocaleString("vi-VN",{hour:"2-digit",minute:"2-digit",day:"2-digit",month:"2-digit",year:"numeric"})} · ` : ""}{money(x.approvedAmount ?? x.estimatedAmount)}</small>{x.hostResponse&&<p>Phản hồi Host: {x.hostResponse}</p>}{x.status==="ChangeProposed"&&<div className="service-proposal-actions"><button onClick={()=>respondProposal(x.id,true)}>Chấp nhận</button><button onClick={()=>respondProposal(x.id,false)}>Từ chối</button></div>}{x.status==="HostCompleted"&&<button className="service-confirm-done" onClick={()=>confirmDone(x.id)}>✓ Xác nhận hoàn tất</button>}</article>)}{!data.requests.length&&<p>Chưa có yêu cầu nào cho kỳ lưu trú này.</p>}</div>
     </>}{error&&<p className="modal-error">{error}</p>}</section></div>;
@@ -511,6 +523,8 @@ function ServiceRequestDialog({ booking, close, reload }) {
 function BookingDetail({ data, close, cancel, pay, review, rebook, refresh }) {
   const ref = useDialog(close),
     status = uiStatus(data.status),
+    [charges, setCharges] = useState([]),
+    [serviceRequests, setServiceRequests] = useState([]),
     [contact, setContact] = useState({
       contactName: data.contactName || "",
       phone: data.contactPhone || "",
@@ -520,12 +534,22 @@ function BookingDetail({ data, close, cancel, pay, review, rebook, refresh }) {
     }),
     [editingContact, setEditingContact] = useState(false),
     paid = paidOf(data),
-    due = Math.max(0, Number(data.totalAmount) - paid),
+    approvedCharges = charges.filter((x) => ["Approved", "Adjusted", "Paid"].includes(x.status)),
+    due = Math.max(0, Number(data.totalAmount) + approvedCharges.reduce((sum, x) => sum + Number(x.totalPrice || 0), 0) - paid),
     nights = data.details?.[0]?.numberOfNights || 1,
     freeDeadline = new Date(
       `${dayKey(data.checkInDate)}T${String(data.checkInTime || "14:00").slice(0, 5)}:00`,
     );
   freeDeadline.setHours(freeDeadline.getHours() - 48);
+  useEffect(() => {
+    let active = true;
+    Promise.allSettled([bookingApi.additionalCharges(data.id), bookingApi.serviceRequests(data.id)]).then(([chargeResult, requestResult]) => {
+      if (!active) return;
+      if (chargeResult.status === "fulfilled") setCharges(chargeResult.value || []);
+      if (requestResult.status === "fulfilled") setServiceRequests(requestResult.value?.requests || []);
+    });
+    return () => { active = false; };
+  }, [data.id]);
   const free = new Date() < freeDeadline,
     canEditContact = status === "PendingPayment" || (status === "Confirmed" && daysUntil(data.checkInDate) > 0) || ["CheckedIn", "CheckoutPendingPayment"].includes(status),
     showArrival =
@@ -581,6 +605,9 @@ function BookingDetail({ data, close, cancel, pay, review, rebook, refresh }) {
             ×
           </button>
         </header>
+        <div className="booking-detail-progress">
+          <Timeline status={status} cancelled={groups.cancelled.includes(status)} paid={paid >= Number(data.totalAmount || 0) && paid > 0} />
+        </div>
         <div className="booking-detail-layout">
           <div className="booking-detail-main">
             {status === "PendingPayment" && (
@@ -725,12 +752,23 @@ function BookingDetail({ data, close, cancel, pay, review, rebook, refresh }) {
                 <li>Tiền cọc: {money(data.depositAmount)}.</li>
               </ul>
             </DetailCard>
-            <DetailCard title="Tiến trình đơn">
-              <Timeline
-                status={status}
-                cancelled={groups.cancelled.includes(status)}
-                paid={paid > 0}
-              />
+            <DetailCard title="Dịch vụ và khoản phát sinh">
+              <div className="booking-charge-list">
+                {serviceRequests.map((item) => (
+                  <div className="booking-charge-row" key={`request-${item.id}`}>
+                    <span><b>{item.title} × {item.quantity}</b><small>Dịch vụ · {{Pending:"Chờ Host xác nhận",Approved:"Host đã xác nhận",Rejected:"Host từ chối",ChangeProposed:"Host đề xuất thay đổi",InProgress:"Đang thực hiện",HostCompleted:"Chờ bạn xác nhận",Completed:"Đã hoàn thành",Cancelled:"Đã hủy"}[item.status] || item.status}</small></span>
+                    <strong>{money(item.approvedAmount ?? item.estimatedAmount)}</strong>
+                  </div>
+                ))}
+                {charges.map((item) => (
+                  <div className="booking-charge-row" key={`charge-${item.id}`}>
+                    <span><b>{item.description} × {item.quantity}</b><small>Khoản phát sinh · {{PendingGuestConfirmation:"Chờ bạn xác nhận",Approved:"Đã duyệt",Adjusted:"Đã điều chỉnh",Paid:"Đã thanh toán",Disputed:"Đang khiếu nại",Waived:"Được miễn",Cancelled:"Đã hủy"}[item.status] || item.status}{item.isPaid ? " · Đã thanh toán" : ""}</small></span>
+                    <strong>{money(item.totalPrice)}</strong>
+                  </div>
+                ))}
+                {!serviceRequests.length && !charges.length && <p className="booking-charge-empty">Chưa có dịch vụ hoặc khoản phát sinh trong đơn này.</p>}
+                {(serviceRequests.length > 0 || charges.length > 0) && <p className="booking-charge-note">Yêu cầu dịch vụ và chi phí dự kiến chỉ để tham khảo; khoản phát sinh được duyệt mới được tính vào số tiền phải trả. Thuế chỉ tính theo booking gốc.</p>}
+              </div>
             </DetailCard>
           </div>
           <aside className="payment-card">
@@ -743,7 +781,9 @@ function BookingDetail({ data, close, cancel, pay, review, rebook, refresh }) {
             {Number(data.discountAmount) > 0 && (
               <Price l="Voucher" v={-data.discountAmount} green />
             )}
-            <Price l="Tổng cộng" v={data.totalAmount} total />
+            <Price l="Thuế booking" v={data.taxAmount || 0} />
+            {approvedCharges.length > 0 && <Price l="Khoản phát sinh đã duyệt" v={approvedCharges.reduce((sum, x) => sum + Number(x.totalPrice || 0), 0)} />}
+            <Price l="Tổng cộng" v={Number(data.totalAmount || 0) + approvedCharges.reduce((sum, x) => sum + Number(x.totalPrice || 0), 0)} total />
             <hr />
             <Price l="Đã thanh toán" v={paid} />
             {due > 0 && !groups.cancelled.includes(status) && (
