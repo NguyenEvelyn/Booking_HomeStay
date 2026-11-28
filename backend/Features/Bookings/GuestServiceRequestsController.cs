@@ -22,7 +22,11 @@ public sealed class GuestServiceRequestsController(AppDbContext db) : Controller
         var services = await db.HomestayServices.AsNoTracking().Where(x => x.HomestayId == booking.HomestayId && x.IsActive)
             .OrderBy(x => x.SortOrder).ThenBy(x => x.Name).Select(x => new { x.Id, x.Name, x.Category, x.Description, x.Unit, x.Price }).ToListAsync();
         var requests = await ShapeRequests(db.GuestServiceRequests.AsNoTracking().Where(x => x.BookingId == bookingId)).ToListAsync();
-        return Ok(new { canRequest = booking.Status == "Confirmed" || booking.Status == "CheckedIn", booking.Status, services, requests });
+        var stayTimes = await db.Homestays.AsNoTracking().Where(x => x.Id == booking.HomestayId)
+            .Select(x => new { x.CheckInTime, x.CheckOutTime }).SingleAsync();
+        return Ok(new { canRequest = booking.Status == "Confirmed" || booking.Status == "CheckedIn", booking.Status,
+            checkInDate = booking.CheckInDate, checkOutDate = booking.CheckOutDate,
+            stayTimes.CheckInTime, stayTimes.CheckOutTime, services, requests });
     }
 
     [HttpPost("api/bookings/{bookingId:long}/service-requests")]
@@ -35,6 +39,12 @@ public sealed class GuestServiceRequestsController(AppDbContext db) : Controller
         if (service is null) return BadRequest(new { message = "Dịch vụ không còn khả dụng tại homestay này." });
         if (request.Quantity is < 1 or > 20) return BadRequest(new { message = "Số lượng phải từ 1 đến 20." });
         if (request.Note?.Length > 1000) return BadRequest(new { message = "Ghi chú tối đa 1.000 ký tự." });
+        if (request.RequestedFor is { } requestedFor)
+        {
+            var requestedDate = DateOnly.FromDateTime(requestedFor);
+            if (requestedDate < booking.CheckInDate || requestedDate > booking.CheckOutDate)
+                return BadRequest(new { message = "Thời gian dịch vụ phải nằm trong kỳ lưu trú của booking." });
+        }
         var entity = new GuestServiceRequest {
             BookingId = bookingId, HomestayServiceId = service.Id, CustomerId = UserId,
             RequestType = service.Category, Title = service.Name, Quantity = request.Quantity,

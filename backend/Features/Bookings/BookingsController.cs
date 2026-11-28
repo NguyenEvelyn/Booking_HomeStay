@@ -109,6 +109,9 @@ public sealed class BookingsController(AppDbContext db, VnPayService vnPay, Paym
     // A party that does not fit is answered with the ladder of alternatives (larger room, more rooms, other homestays).
     private async Task<IActionResult?> OccupancyProblem(CreateBookingRequest request, RoomType roomType, Party party, DateOnly inventoryCheckOut)
     {
+        // FromCounts clamps negatives to 0, so a negative group would otherwise pass the sum check below and dodge the tall-child fee.
+        if (request.TallChildren < 0 || request.SmallChildren < 0)
+            return BadRequest(new { message = "Số trẻ em theo chiều cao không hợp lệ." });
         if ((request.TallChildren.HasValue || request.SmallChildren.HasValue) && (request.TallChildren ?? 0) + (request.SmallChildren ?? 0) != request.ChildCount)
             return BadRequest(new { message = "Số trẻ em theo chiều cao không khớp với tổng số trẻ em." });
         var occupancy = OccupancyRules.Evaluate(party, request.Quantity, roomType.BaseCapacity, roomType.MaxCapacity, roomType.ExtraGuestAllowed, roomType.MaxExtraChildren);
@@ -160,6 +163,9 @@ public sealed class BookingsController(AppDbContext db, VnPayService vnPay, Paym
             deal is not null ? price.RoomAmount : price.RoomAmountBeforeDiscount, DateTime.UtcNow);
         if (voucherError is not null) return BadRequest(new { message = voucherError });
         var totals = await ComputeTotals(price, voucher, stackVoucher: deal is not null);
+        var voucherOptions = await voucherService.Options(roomType.HomestayId, quoteCustomerId,
+            deal is not null ? price.RoomAmount : price.RoomAmountBeforeDiscount,
+            price.DiscountAmount, deal is null || deal.AllowVoucher, DateTime.UtcNow);
         var extraChildren = price.Occupancy.ExtraTallChildren;
         return Ok(new { price.Nights, quantity = request.Quantity, roomTotal = price.RoomAmount, extraGuestCount = price.ExtraAdults + extraChildren,
             extraAdults = price.ExtraAdults, extraChildren, price.ExtraAdultFee, extraChildFee = price.ChildSurcharge,
@@ -168,6 +174,7 @@ public sealed class BookingsController(AppDbContext db, VnPayService vnPay, Paym
             price.RoomAmountBeforeDiscount, promotionCode = totals.PromotionKept ? price.PromotionCode : null, promotionPercent = totals.PromotionKept ? price.PromotionPercent : 0,
             deal = deal is null ? null : new { deal.Id, deal.DiscountPercent, deal.SaleEndsAt, deal.Remaining, deal.AllowVoucher, nonRefundable = true },
             discountAmount = totals.AppliedDiscount, voucherCode = totals.VoucherApplied ? voucher!.Code : null, voucherName = totals.VoucherApplied ? voucher!.Name : null,
+            voucherOptions,
             price.DepositPercent, depositAmount = totals.AmountDueNow, totals.AmountDueNow, price.PaymentOption,
             price.MinNightlyPrice, price.MaxNightlyPrice, price.NightlyRoomTotal, price.NightsBreakdown,
             price.ChildrenBreakdown, isDayUse, dayUseHours = isDayUse ? request.DayUseHours : null, policyVersion = policy.Version,
@@ -197,7 +204,7 @@ public sealed class BookingsController(AppDbContext db, VnPayService vnPay, Paym
                     CanDispute = n.DisputeStatus == null && n.MarkedAt > DateTime.UtcNow.AddHours(-NoShowRules.DisputeWindowHours) }).FirstOrDefault(),
                 ActiveServiceRequestCount = db.GuestServiceRequests.Count(r => r.BookingId == x.Id && (r.Status == "Pending" || r.Status == "Approved" || r.Status == "ChangeProposed" || r.Status == "InProgress" || r.Status == "HostCompleted")),
                 Status = x.Status == BookingStatus.Hold && x.HoldExpiresAt <= DateTime.UtcNow ? BookingStatus.Expired : x.Status, x.CreatedAt,
-                CanReview = x.Status == BookingStatus.CheckedOut && x.ReviewCreateUntil >= BookingRules.Today && !db.Reviews.Any(r => r.BookingId == x.Id),
+                CanReview = x.Status == BookingStatus.CheckedOut && !db.Reviews.Any(r => r.BookingId == x.Id),
                 Review = db.Reviews.Where(r => r.BookingId == x.Id).Select(r => new { r.Id, r.Rating, r.Comment, r.CleanlinessRating, r.LocationRating, r.HostRating, r.ValueRating, r.HostReply, r.HostRepliedAt, r.CreatedAt, CanEdit = x.ReviewEditUntil >= BookingRules.Today }).FirstOrDefault(),
                 Cancellation = db.Cancellations.Where(c => c.BookingId == x.Id).Select(c => new { c.Reason, c.CancellationFee, c.RefundAmount, Status = c.Status == "Approved" && db.Payments.Any(p => p.BookingId == x.Id && p.TransactionType == "Refund" && p.Status == "Pending") ? "RefundPending" : c.Status, c.CancelledAt, c.ProcessedAt }).FirstOrDefault() })
             .ToListAsync();

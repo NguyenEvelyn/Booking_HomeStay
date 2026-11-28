@@ -117,8 +117,12 @@ export default function BookingDetail({ item: initialItem, initialStage = null, 
   });
 
   const guestSurchargeInfo = useMemo(() => {
-    return calcExtraGuestSurcharge(actualGuests, capacity, item.nights || 1);
-  }, [actualGuests, capacity, item.nights]);
+    // The booked party's surcharge was paid with the booking; only extra people on top of it are charged here.
+    const booked = item.tallChildCount != null || item.smallChildCount != null
+      ? { adults: item.adultCount || 0, tallChildren: item.tallChildCount || 0, smallChildren: item.smallChildCount || 0 }
+      : { adults: item.adultCount || 0, tallChildren: item.childCount || 0, smallChildren: 0 };
+    return calcExtraGuestSurcharge(actualGuests, capacity, item.nights || 1, booked);
+  }, [actualGuests, capacity, item.nights, item.adultCount, item.childCount, item.tallChildCount, item.smallChildCount]);
 
   // Thú cưng tại check-in (Module IV)
   const [hasPetAtCheckin, setHasPetAtCheckin] = useState(false);
@@ -1756,7 +1760,7 @@ export default function BookingDetail({ item: initialItem, initialStage = null, 
 
                 {guestSurchargeInfo.totalSurcharge > 0 && (
                   <div className="diff-highlight-line" style={{ background: '#fef3c7', padding: '10px 14px', borderRadius: '8px', marginTop: '12px' }}>
-                    <span>Phụ thu phát sinh thêm khách ({guestSurchargeInfo.extraAdults} người lớn, {guestSurchargeInfo.extraChildrenCount} trẻ từ 1m2 - {item.nights} đêm):</span>
+                    <span>Phụ thu phát sinh thêm khách so với đơn đặt ({guestSurchargeInfo.extraAdults} người lớn, {guestSurchargeInfo.extraChildrenCount} trẻ từ 1m2 - {item.nights} đêm){guestSurchargeInfo.alreadyPaid > 0 ? `, đã trừ ${money(guestSurchargeInfo.alreadyPaid)} phụ thu đã tính trong đơn` : ''}:</span>
                     <strong className="text-danger">+{money(guestSurchargeInfo.totalSurcharge)} (Tự động cộng vào Bill)</strong>
                   </div>
                 )}

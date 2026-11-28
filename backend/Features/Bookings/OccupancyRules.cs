@@ -54,8 +54,7 @@ public static class OccupancyRules
         if (party.Adults > adultLimit)
             return new(party, standard, 0, 0, 0, maxExtra, TooManyAdults,
                 $"Phòng chỉ nhận tối đa {adultLimit} người lớn. Vui lòng đổi sang phòng lớn hơn hoặc đặt thêm phòng.");
-        var extraAdults = Math.Max(0, party.Adults - standard);
-        var extraTall = Math.Max(0, party.Adults + party.TallChildren - standard) - extraAdults;
+        var (extraAdults, extraTall) = Extras(party, quantity, baseCapacity);
         var extraOccupants = extraTall + party.SmallChildren;
         if (extraOccupants > maxExtra)
             return new(party, standard, extraAdults, extraTall, extraOccupants, maxExtra, OverExtraLimit,
@@ -63,6 +62,29 @@ public static class OccupancyRules
                     ? $"Phòng không nhận ở thêm ngoài sức chứa {standard} người (trẻ em cao từ 1m2 được tính như một chỗ). Vui lòng chọn phòng lớn hơn."
                     : $"Phòng chỉ nhận ở thêm tối đa {maxExtra} trẻ em ngoài sức chứa {standard} người. Vui lòng chọn phòng lớn hơn hoặc đặt thêm phòng.");
         return new(party, standard, extraAdults, extraTall, extraOccupants, maxExtra, null, null);
+    }
+
+    /// <summary>Adults and children from 1.2 m beyond the standard capacity, ignoring the room's limits.</summary>
+    public static (int ExtraAdults, int ExtraTallChildren) Extras(Party party, int quantity, int baseCapacity)
+    {
+        var standard = Math.Max(1, baseCapacity) * Math.Max(1, quantity);
+        var extraAdults = Math.Max(0, party.Adults - standard);
+        return (extraAdults, Math.Max(0, party.Adults + party.TallChildren - standard) - extraAdults);
+    }
+
+    /// <summary>
+    /// Extra-guest surcharge still owed when the party changes from <paramref name="paid"/> (already priced into the
+    /// booking) to <paramref name="actual"/>: only the difference, never zero-or-less. A smaller party is not refunded here.
+    /// Used by check-in and mid-stay add-guests so a guest never pays twice for the same extra person.
+    /// </summary>
+    public static decimal ExtraGuestFeeDue(Party paid, Party actual, int quantity, int baseCapacity, decimal adultFee, decimal tallChildFee, int nights)
+    {
+        decimal Fee(Party party)
+        {
+            var (adults, tall) = Extras(party, quantity, baseCapacity);
+            return (adults * adultFee + tall * tallChildFee) * Math.Max(1, nights);
+        }
+        return Math.Max(0, Fee(actual) - Fee(paid));
     }
 
     /// <summary>Maximum people a room type can physically take (used to pre-filter search results).</summary>

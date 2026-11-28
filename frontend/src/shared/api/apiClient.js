@@ -79,9 +79,15 @@ export async function apiClient(path, options = {}) {
   }
   if (!response.ok) {
     // Keep the body (e.g. room suggestions on a 409) for callers that need more than the message.
-    const error = new Error(data.message || data.title || `Yêu cầu thất bại (HTTP ${response.status}).`);
+    const traceId = data.traceId || response.headers.get('X-Trace-Id');
+    const serverMessage = data.message || data.title || `Yêu cầu thất bại (HTTP ${response.status}).`;
+    const message = response.status >= 500
+      ? `${serverMessage}${traceId ? ` (Mã lỗi: ${traceId})` : ` (HTTP ${response.status})`}`
+      : serverMessage;
+    const error = new Error(message);
     error.status = response.status;
     error.data = data;
+    error.traceId = traceId || null;
     throw error;
   }
   return data;

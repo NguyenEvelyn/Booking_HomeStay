@@ -181,18 +181,34 @@ export const occupancyCheck = (party, room, quantity = 1) => {
   return { problem: null, message: null, extraAdults, extraTall, maxExtra };
 };
 
-export const calcExtraGuestSurcharge = (actual, capacity, nights) => {
+// People beyond the standard capacity, ignoring the room's limits (mirrors OccupancyRules.Extras).
+const extrasBeyondCapacity = (party, room) => {
+  const base = Math.max(1, Number(room?.baseCapacity) || 1);
+  const adults = party?.adults || 0;
+  const extraAdults = Math.max(0, adults - base);
+  return { extraAdults, extraTall: Math.max(0, adults + (party?.tallChildren || 0) - base) - extraAdults };
+};
+
+// Surcharge at check-in. `booked` is the party already priced into the booking: only the people on top of it are
+// charged, like the server (OccupancyRules.ExtraGuestFeeDue).
+export const calcExtraGuestSurcharge = (actual, capacity, nights, booked = null) => {
   const check = occupancyCheck(actual, capacity);
   const units = nights || 1;
-  const adultSurcharge = check.extraAdults * (Number(capacity?.extraGuestFee) || 0) * units;
-  const childSurcharge = check.extraTall * (Number(capacity?.extraChildFee) || 0) * units;
+  const adultFee = Number(capacity?.extraGuestFee) || 0;
+  const childFee = Number(capacity?.extraChildFee) || 0;
+  const paid = booked ? extrasBeyondCapacity(booked, capacity) : { extraAdults: 0, extraTall: 0 };
+  const extraAdults = Math.max(0, check.extraAdults - paid.extraAdults);
+  const extraChildrenCount = Math.max(0, check.extraTall - paid.extraTall);
+  const fee = party => (party.extraAdults * adultFee + party.extraTall * childFee) * units;
+  const due = Math.max(0, fee(check) - fee(paid));
   return {
     totalActualGuests: (actual.adults || 0) + (actual.tallChildren || 0) + (actual.smallChildren || 0),
-    extraAdults: check.extraAdults,
-    extraChildrenCount: check.extraTall,
-    adultSurcharge,
-    childSurcharge,
-    totalSurcharge: check.problem ? 0 : adultSurcharge + childSurcharge,
+    extraAdults,
+    extraChildrenCount,
+    adultSurcharge: extraAdults * adultFee * units,
+    childSurcharge: extraChildrenCount * childFee * units,
+    alreadyPaid: fee(paid),
+    totalSurcharge: check.problem ? 0 : due,
     problem: check.problem,
     message: check.message
   };

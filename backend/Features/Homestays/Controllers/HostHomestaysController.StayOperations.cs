@@ -32,18 +32,35 @@ public sealed partial class HostHomestaysController
         var now = DateTime.UtcNow;
         // Actual party at the door: same occupancy rules as online booking. Extra adults (or too many children)
         // cannot be checked in to this room; the host must change room or add a room first.
+        // Once checked in, the booking already holds the actual party and its surcharge: a repeated check-in must not
+        // reprice it (the party changes only through add-guests).
+        var alreadyCheckedIn = booking.Status == BookingStatus.CheckedIn;
         decimal? serverGuestFee = null;
         if (request.ActualGuests is { } actualGuests)
         {
-            var (stayRoomType, stayQuantity) = await BookingRoomType(booking);
+            if (actualGuests.Adults < 0 || actualGuests.TallChildren < 0 || actualGuests.SmallChildren < 0 || actualGuests.ChildUnder2 < 0
+                || actualGuests.Child2To6 < 0 || actualGuests.Child6To10 < 0 || actualGuests.Child10To12 < 0 || actualGuests.ChildOver12 < 0)
+                return BadRequest(new { message = "Số khách thực tế không hợp lệ." });
             var actualParty = ActualParty(actualGuests);
-            var occupancy = OccupancyRules.Evaluate(actualParty, stayQuantity, stayRoomType.BaseCapacity, stayRoomType.MaxCapacity, stayRoomType.ExtraGuestAllowed, stayRoomType.MaxExtraChildren);
-            if (!occupancy.Ok)
-                return Conflict(new { message = occupancy.Message + " Hãy dùng Đổi phòng hoặc tạo thêm đơn cho phòng khác trước khi nhận phòng.", problem = occupancy.Problem,
-                    suggestions = await occupancySuggestions.For(stayRoomType, actualParty, StayFrom(booking), booking.CheckOutDate, booking.Id) });
-            serverGuestFee = GuestFees(occupancy, stayRoomType, StayNights(booking, booking.CheckInDate));
-            booking.AdultCount = actualParty.Adults; booking.ChildCount = actualParty.Children;
-            booking.TallChildCount = actualParty.TallChildren; booking.SmallChildCount = actualParty.SmallChildren;
+            var bookedParty = CurrentParty(booking);
+            if (alreadyCheckedIn)
+            {
+                if (actualParty.Adults != bookedParty.Adults || actualParty.Children != bookedParty.Children)
+                    return Conflict(new { message = "Đơn đã nhận phòng. Hãy dùng chức năng Thêm khách để thay đổi số khách." });
+            }
+            else
+            {
+                var (stayRoomType, stayQuantity) = await BookingRoomType(booking);
+                var occupancy = OccupancyRules.Evaluate(actualParty, stayQuantity, stayRoomType.BaseCapacity, stayRoomType.MaxCapacity, stayRoomType.ExtraGuestAllowed, stayRoomType.MaxExtraChildren);
+                if (!occupancy.Ok)
+                    return Conflict(new { message = occupancy.Message + " Hãy dùng Đổi phòng hoặc tạo thêm đơn cho phòng khác trước khi nhận phòng.", problem = occupancy.Problem,
+                        suggestions = await occupancySuggestions.For(stayRoomType, actualParty, StayFrom(booking), booking.CheckOutDate, booking.Id) });
+                // The booked party's surcharge is already in the booking total: charge only the extra people on top of it.
+                serverGuestFee = OccupancyRules.ExtraGuestFeeDue(bookedParty, actualParty, stayQuantity, stayRoomType.BaseCapacity,
+                    stayRoomType.ExtraGuestFee, stayRoomType.ExtraChildFee, StayNights(booking, booking.CheckInDate));
+                booking.AdultCount = actualParty.Adults; booking.ChildCount = actualParty.Children;
+                booking.TallChildCount = actualParty.TallChildren; booking.SmallChildCount = actualParty.SmallChildren;
+            }
         }
 
         // Cập nhật số điện thoại nếu khách cập nhật/đối chiếu
@@ -90,11 +107,15 @@ public sealed partial class HostHomestaysController
             db.AdditionalCharges.Remove(existingEarly);
         }
 
-        // 2. Xử lý Phụ thu thêm khách thực tế (Module I)
+        // 2. Xử lý Phụ thu thêm khách thực tế (Module I) — chỉ ở lần nhận phòng đầu tiên
         var existingGuestCharge = booking.AdditionalCharges.FirstOrDefault(c => c.Type == "extra_guest");
         // The server-computed fee wins whenever the actual party is known; the client value is only a legacy fallback.
         var guestFee = serverGuestFee ?? request.ExtraGuestFee;
-        if (guestFee is > 0)
+        if (alreadyCheckedIn)
+        {
+            // Keep the surcharge decided at the first check-in.
+        }
+        else if (guestFee is > 0)
         {
             var g = request.ActualGuests is { } actual ? ActualParty(actual) : null;
             var desc = g != null
@@ -1119,8 +1140,9 @@ public sealed partial class HostHomestaysController
         var after = OccupancyRules.Evaluate(next, quantity, roomType.BaseCapacity, roomType.MaxCapacity, roomType.ExtraGuestAllowed, roomType.MaxExtraChildren);
         if (!after.Ok)
             return Conflict(new { message = after.Message, problem = after.Problem, suggestions = await occupancySuggestions.For(roomType, next, from, booking.CheckOutDate, booking.Id) });
-        var before = OccupancyRules.Evaluate(current, quantity, roomType.BaseCapacity, roomType.MaxCapacity, roomType.ExtraGuestAllowed, roomType.MaxExtraChildren);
-        var fee = Math.Max(0, GuestFees(after, roomType, nights) - (before.Ok ? GuestFees(before, roomType, nights) : 0));
+        // Only the newcomers pay, for the remaining nights; the current party's surcharge is already in the bill
+        // (even when it no longer fits today's room limits, e.g. an older booking).
+        var fee = OccupancyRules.ExtraGuestFeeDue(current, next, quantity, roomType.BaseCapacity, roomType.ExtraGuestFee, roomType.ExtraChildFee, nights);
         var now = DateTime.UtcNow;
         if (fee > 0)
             db.AdditionalCharges.Add(new AdditionalCharge { BookingId = booking.Id, Type = "extra_guest_midstay",
@@ -1155,6 +1177,4 @@ public sealed partial class HostHomestaysController
 
     private static DateOnly StayFrom(Booking b) => BookingRules.Today > b.CheckInDate ? BookingRules.Today : b.CheckInDate;
     private static int StayNights(Booking b, DateOnly from) => Math.Max(0, b.CheckOutDate.DayNumber - from.DayNumber);
-    private static decimal GuestFees(OccupancyEvaluation e, RoomType r, int nights) =>
-        (e.ExtraAdults * r.ExtraGuestFee + e.ExtraTallChildren * r.ExtraChildFee) * Math.Max(1, nights);
 }
