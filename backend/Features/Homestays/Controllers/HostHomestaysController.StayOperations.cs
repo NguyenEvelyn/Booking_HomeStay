@@ -742,7 +742,7 @@ public sealed partial class HostHomestaysController
         var now = DateTime.UtcNow;
         var oldCheckOut = booking.CheckOutDate;
         booking.CheckOutDate = request.NewCheckOutDate;
-        detail.NumberOfNights += extendedNights;
+        // Preserve the original room charge. Extension nights are billed separately below.
         if (detail.RoomId.HasValue)
         {
             var activeStay = await db.BookingRoomStays

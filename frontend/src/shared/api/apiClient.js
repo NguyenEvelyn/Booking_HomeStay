@@ -46,25 +46,24 @@ export function clearAccessToken() {
 }
 
 export async function apiClient(path, options = {}) {
-  const isForm = options.body instanceof FormData;
-  const method = String(options.method || 'GET').toUpperCase();
+  const { headers: customHeaders, timeoutMs, signal, ...requestOptions } = options;
+  const isForm = requestOptions.body instanceof FormData;
+  const method = String(requestOptions.method || 'GET').toUpperCase();
   const accessToken = getAccessToken();
+  const headers = new Headers(customHeaders);
+  if (!isForm && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  if (accessToken && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${accessToken}`);
+  headers.set('X-Requested-With', 'XMLHttpRequest');
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), Number(options.timeoutMs) || 20000);
+  const timeout = setTimeout(() => controller.abort(), Number(timeoutMs) || 20000);
   let response;
   try {
     response = await fetch(`${API_URL}${path}`, {
       credentials: 'include',
       cache: method === 'GET' ? 'no-store' : undefined,
-      headers: {
-        ...(isForm ? {} : { 'Content-Type': 'application/json' }),
-        // Required by the backend CSRF guard for cookie-authenticated writes.
-        'X-Requested-With': 'XMLHttpRequest',
-        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-        ...options.headers
-      },
-      ...options,
-      signal: options.signal || controller.signal
+      ...requestOptions,
+      headers,
+      signal: signal || controller.signal
     });
   } catch (error) {
     if (error?.name === 'AbortError') throw new Error('Máy chủ phản hồi quá lâu. Vui lòng kiểm tra kết nối và thử lại.');
