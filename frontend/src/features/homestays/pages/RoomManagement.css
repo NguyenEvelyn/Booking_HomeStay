@@ -1448,12 +1448,9 @@
 }
 
 .room-card-body footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-direction: row;
-  flex-wrap: nowrap;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
   width: 100%;
   min-width: 0;
   margin-top: auto;
@@ -1465,12 +1462,10 @@
   display: block;
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  color: var(--room-primary);
+  color: var(--host-navy, #09275f);
   font-size: clamp(14px, 1.15vw, 20px);
   line-height: 1.2;
-  text-overflow: clip;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .room-card-body footer > b small {
@@ -1483,11 +1478,10 @@
 }
 
 .room-card .room-actions {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  width: auto;
+  width: 100%;
   min-width: 0;
 }
 
@@ -1497,14 +1491,14 @@
   justify-content: center;
   gap: 6px;
   width: auto;
-  min-width: 64px;
+  min-width: 0;
   height: 40px;
   min-height: 40px;
   padding: 8px 12px;
-  border: 1px solid #ffb800;
+  border: 1px solid #cddcff;
   border-radius: 10px;
-  color: #17233d;
-  background: #ffb800;
+  color: #0b4ae6;
+  background: #eef4ff;
   box-shadow: none;
   font-weight: 800;
   line-height: 1;
@@ -1513,15 +1507,15 @@
 }
 
 .room-card .room-actions button:hover {
-  border-color: #e5a600;
-  color: #17233d;
-  background: #ffc62c;
-  box-shadow: 0 5px 12px rgba(255, 184, 0, 0.22);
+  border-color: #a9c0fb;
+  color: #083ab5;
+  background: #e1ecff;
+  box-shadow: none;
   transform: translateY(-1px);
 }
 
 .room-card .room-actions button:active {
-  background: #e9a900;
+  background: #d2e2ff;
   box-shadow: none;
   transform: translateY(0);
 }
@@ -1620,6 +1614,26 @@
 }
 
 /* Housekeeping workflow */
+.lost-item-fields { min-width: 0; margin: 0; padding: 12px; border: 1px solid #dce4ef; border-radius: 10px; }
+.lost-item-fields legend { padding: 0 4px; color: #09275f; font-weight: 700; }
+.lost-item-fields > label { display: grid; gap: 4px; margin-top: 10px; font-size: 14px; }
+.lost-item-fields > label input,
+.cleaning-note textarea { box-sizing: border-box; width: 100%; padding: 9px 10px; border: 1px solid #cbd7e6; border-radius: 8px; font: inherit; }
+.lost-item-fields p, .lost-items-list p { margin: 6px 0; color: #475569; font-size: 13px; }
+.lost-item-options { display: flex; flex-wrap: wrap; align-items: start; gap: 8px; }
+.lost-item-options > label { display: grid; min-width: 0; gap: 4px; font-size: 13px; }
+.lost-item-options input { max-width: 100%; }
+.lost-items-link, .lost-item-options button, .lost-item-preview button {
+  min-height: 36px; padding: 6px 10px; border: 1px solid #cbd7e6; border-radius: 8px;
+  color: #09275f; background: #fff; font: inherit; font-size: 13px; cursor: pointer;
+}
+.lost-item-options button[aria-pressed="true"] { background: #eaf1ff; border-color: #9db8fb; }
+.lost-item-preview { display: flex; align-items: start; gap: 8px; margin-top: 8px; }
+.lost-item-preview img, .lost-items-list img { display: block; max-width: min(100%, 220px); max-height: 180px; object-fit: contain; border-radius: 8px; }
+.lost-items-list { display: grid; gap: 10px; padding: 16px; }
+.lost-items-list article { padding: 12px; border: 1px solid #dce4ef; border-radius: 10px; overflow-wrap: anywhere; }
+.lost-items-list article > small { color: #0d6248; }
+.lost-items-list article img { margin-top: 8px; }
 .room-cleaning-state {
   display: flex;
   flex-direction: column;

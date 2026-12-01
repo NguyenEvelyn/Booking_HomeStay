@@ -58,6 +58,7 @@ export function CalendarBoard({ items, homestays, rooms = [], run }) {
   const [status, setStatus] = useState('');
   const [q, setQ] = useState('');
   const [selected, setSelected] = useState(null);
+  const [jumpDay, setJumpDay] = useState(null);
   const scroll = useRef(null);
 
   const y = at.getFullYear();
@@ -85,13 +86,17 @@ export function CalendarBoard({ items, homestays, rooms = [], run }) {
   ), 0);
   const capacity = Math.max(1, rooms.filter(r => homes.some(h => h.id === r.homestayId)).length) * days;
 
-  const move = n => setAt(new Date(y, m + n, 1));
-  const scrollToday = () => {
-    if (!current) {
-      setAt(new Date(now.getFullYear(), now.getMonth(), 1));
-      return;
-    }
-
+  const move = n => {
+    setJumpDay(null);
+    setAt(date => new Date(date.getFullYear(), date.getMonth() + n, 1));
+  };
+  const jumpToDay = day => {
+    setJumpDay(day);
+    const header = scroll.current?.querySelector('.host-calendar-days');
+    const column = header?.children[day];
+    if (column) scroll.current.scrollLeft = column.offsetLeft - header.firstElementChild.offsetWidth;
+  };
+  const scrollToTodayColumn = () => {
     const viewportWidth = scroll.current?.clientWidth || 0;
     const todayCenter = calendarLabelWidth + (now.getDate() - 0.5) * calendarDayWidth;
     scroll.current?.scrollTo({
@@ -100,10 +105,20 @@ export function CalendarBoard({ items, homestays, rooms = [], run }) {
     });
   };
 
+  const scrollToday = () => {
+    setJumpDay(null);
+    if (current) scrollToTodayColumn();
+    else setAt(new Date(now.getFullYear(), now.getMonth(), 1));
+  };
+
   useEffect(() => {
-    const id = setTimeout(scrollToday, 80);
+    if (!current) {
+      scroll.current?.scrollTo({ left: 0 });
+      return;
+    }
+    const id = setTimeout(scrollToTodayColumn, 80);
     return () => clearTimeout(id);
-  }, [y, m]);
+  }, [y, m, current, today]);
 
   const toggle = id => setOpen(old => {
     const n = new Set(old);
@@ -151,7 +166,7 @@ export function CalendarBoard({ items, homestays, rooms = [], run }) {
   };
 
   return (
-    <div className="booking-calendar">
+    <div className="booking-calendar calendar-workspace">
       <div className="calendar-summary">
         <Stat name={`THÁNG ${m + 1}/${y}`} value={`${active.length} booking`} icon="calendar" iconColor="#0b4ae6" />
         <Stat name="TỶ LỆ LẤP ĐẦY" value={`${Math.min(100, Math.round(nights / capacity * 100))}%`} detail={`${nights}/${capacity} đêm phòng`} icon="pieChart" iconColor="#0d8244" />
@@ -164,9 +179,7 @@ export function CalendarBoard({ items, homestays, rooms = [], run }) {
       <section className="calendar-shell">
         <header className="calendar-main-head">
           <div>
-            <small>LỊCH VẬN HÀNH</small>
             <h2>Tháng {m + 1}/{y}</h2>
-            <p>Mở rộng cơ sở để xem và thao tác trực tiếp trên lịch từng phòng.</p>
           </div>
           <div className="calendar-nav">
             <button onClick={() => move(-1)} aria-label="Tháng trước">
@@ -176,6 +189,8 @@ export function CalendarBoard({ items, homestays, rooms = [], run }) {
               type="month"
               value={`${y}-${String(m + 1).padStart(2, '0')}`}
               onChange={e => {
+                if (!e.target.value) return;
+                setJumpDay(null);
                 const [a, b] = e.target.value.split('-');
                 setAt(new Date(+a, +b - 1, 1));
               }}
@@ -201,7 +216,6 @@ export function CalendarBoard({ items, homestays, rooms = [], run }) {
             <option value="">Tất cả trạng thái</option>
             {Object.entries(labels).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
-          <button className="btn-jump-today" onClick={scrollToday}>Đến hôm nay</button>
         </div>
 
         <div className="calendar-legend">
@@ -220,13 +234,15 @@ export function CalendarBoard({ items, homestays, rooms = [], run }) {
           })}{!active.length && <div className="mobile-calendar-empty"><HostIcon name="calendar" size={28}/><b>Chưa có booking phù hợp</b><span>Thử đổi tháng hoặc bộ lọc để xem lịch đặt phòng.</span></div>}</div>
         </section>
 
-        <div className="calendar-scroll" ref={scroll}>
+        <div className="calendar-workspace-grid">
+        <div className="calendar-timeline">
+        <div className="calendar-scroll" ref={scroll} tabIndex={0} role="region" aria-label="Lịch đặt phòng theo phòng">
           <div className="calendar-grid host-calendar-days" style={{ '--days': days }}>
             <b>HOMESTAY / PHÒNG</b>
             {Array.from({ length: days }, (_, i) => {
               const d = new Date(y, m, i + 1);
               return (
-                <span key={i} className={`${[0, 6].includes(d.getDay()) ? 'weekend ' : ''}${current && i + 1 === now.getDate() ? 'today' : ''}`}>
+                <span key={i} className={`${[0, 6].includes(d.getDay()) ? 'weekend ' : ''}${current && i + 1 === now.getDate() ? 'today ' : ''}${jumpDay === i + 1 ? 'jump-day' : ''}`}>
                   <small>{['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'][d.getDay()]}</small>
                   {i + 1}
                 </span>
@@ -238,7 +254,7 @@ export function CalendarBoard({ items, homestays, rooms = [], run }) {
             <div className={`calendar-grid calendar-row ${row.kind}`} style={{ '--days': days }} key={row.key}>
               <b>
                 {row.kind === 'home' ? (
-                  <button onClick={() => toggle(row.h.id)}>
+                  <button onClick={() => toggle(row.h.id)} aria-expanded={open.has(row.h.id)}>
                     <HostIcon name={open.has(row.h.id) ? 'chevronDown' : 'chevronRight'} size={14} />
                     <span>{row.h.name}</span>
                     <small>{row.h.district}</small>
@@ -253,14 +269,14 @@ export function CalendarBoard({ items, homestays, rooms = [], run }) {
               {Array.from({ length: days }, (_, i) => {
                 const d = new Date(y, m, i + 1);
                 return (
-                  <i key={i} className={`${[0, 6].includes(d.getDay()) ? 'weekend ' : ''}${current && i + 1 === now.getDate() ? 'today' : ''}`}>
+                  <i key={i} style={{ gridColumn: i + 2 }} className={`${[0, 6].includes(d.getDay()) ? 'weekend ' : ''}${current && i + 1 === now.getDate() ? 'today' : ''}`}>
                     {row.kind === 'room' && row.r.basePrice ? <small>{Math.round(row.r.basePrice / 1000)}k</small> : null}
                   </i>
                 );
               })}
               {events(row).map(x => {
-                const s = Math.max(1, Math.floor((new Date(x.checkInDate) - new Date(y, m, 1)) / ms) + 1);
-                const e = Math.min(days + 1, Math.ceil((new Date(x.checkOutDate) - new Date(y, m, 1)) / ms) + 1);
+                const s = Math.max(1, (Date.parse(x.checkInDate) - Date.parse(first)) / ms + 1);
+                const e = Math.min(days + 1, (Date.parse(x.checkOutDate) - Date.parse(first)) / ms + 1);
                 return (
                   <button
                     key={x.id}
@@ -269,7 +285,7 @@ export function CalendarBoard({ items, homestays, rooms = [], run }) {
                     title={`${x.bookingCode} · ${x.customerName} · ${x.checkInDate} → ${x.checkOutDate}`}
                     onClick={() => setSelected(x)}
                   >
-                    {e - s < 3 ? x.customerName : `${x.bookingCode} · ${x.customerName}`}
+                    {x.customerName}
                   </button>
                 );
               })}
@@ -285,6 +301,21 @@ export function CalendarBoard({ items, homestays, rooms = [], run }) {
           <button onClick={() => scroll.current?.scrollBy({ left: 400, behavior: 'smooth' })}>
             Cuộn phải <HostIcon name="chevronRight" size={14} />
           </button>
+        </div>
+        </div>
+        <aside className="calendar-month-map" aria-label="Đi nhanh đến ngày trong tháng">
+          <h3>Đi đến ngày</h3>
+          <div className="calendar-month-map-grid">
+            {['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map(label => <span key={label}>{label}</span>)}
+            {Array.from({ length: days }, (_, i) => (
+              <button type="button" key={i} onClick={() => jumpToDay(i + 1)}
+                style={i === 0 ? { gridColumnStart: (new Date(y, m, 1).getDay() + 6) % 7 + 1 } : undefined}
+                aria-label={`Ngày ${i + 1} tháng ${m + 1}`}
+                aria-current={current && i + 1 === now.getDate() ? 'date' : undefined}
+                aria-pressed={jumpDay === i + 1}>{i + 1}</button>
+            ))}
+          </div>
+        </aside>
         </div>
       </section>
 
