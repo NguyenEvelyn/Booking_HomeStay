@@ -44,5 +44,6 @@ function staticAssets() {
 export default defineConfig({
   plugins: [react(), staticAssets()],
   // Listen on the LAN too, so phones and emulators can open the dev server by the machine's IP.
-  server: { host: true }
+  // Match the backend's default payment return URL and fail if the port is occupied.
+  server: { host: true, port: 5173, strictPort: true }
 });

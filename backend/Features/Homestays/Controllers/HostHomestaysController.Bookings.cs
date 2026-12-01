@@ -164,7 +164,9 @@ public sealed partial class HostHomestaysController
             return new {
                 b.Id, b.BookingCode, b.HomestayId, b.HomestayName, b.CustomerName, b.CustomerEmail, b.CustomerPhone, b.GuestName, b.ContactIsNew,
                 CustomerCountry = "Việt Nam",
-                b.CheckInDate, b.CheckOutDate, b.Nights, b.AdultCount, b.ChildCount, b.RoomAmount, b.DepositAmount,
+                b.CheckInDate, b.CheckOutDate,
+                Nights = Math.Max(b.Nights, b.CheckOutDate.DayNumber - b.CheckInDate.DayNumber),
+                b.AdultCount, b.ChildCount, b.RoomAmount, b.DepositAmount,
                 b.Subtotal, b.DiscountAmount, b.ServiceFee, b.TaxAmount, b.TotalAmount, b.Status, b.CustomerNote,
                 b.HostNote, b.HostViewedAt, b.CreatedAt, b.UpdatedAt, b.IsNew, b.CheckInOut, b.Details, b.Rooms,
                 b.AdditionalCharges, b.PaidAmount, b.Payments, b.Cancellation,
