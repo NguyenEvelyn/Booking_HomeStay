@@ -3845,15 +3845,18 @@
 .room-availability-calendar .calendar-days button.calendar-day,
 .room-availability-calendar .calendar-days button.calendar-day.available { display:flex !important; flex-direction:column; justify-content:center; align-items:center; gap:1px; width:100%; min-width:0; height:44px !important; min-height:44px; padding:0 !important; border:1px solid #e5e7eb !important; border-radius:8px !important; color:#0f172a !important; background:#fff !important; cursor:pointer; }
 .room-availability-calendar .calendar-days button.calendar-day { align-items:center !important; justify-content:center !important; padding:0 !important; text-align:center !important; }
-.room-availability-calendar .calendar-day-number { display:block; width:100%; text-align:center; font-size:14px; font-weight:600; line-height:1; font-variant-numeric:tabular-nums; }
+.room-availability-calendar .calendar-day-number { display:block; width:100%; margin:0; text-align:center; font-size:14px; font-weight:600; line-height:1; font-variant-numeric:tabular-nums; }
 .room-availability-calendar .calendar-day-price { color:#64748b !important; font-size:10px; font-weight:400; line-height:1; letter-spacing:0; text-align:center; text-transform:none !important; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .room-availability-calendar .calendar-days button.calendar-day:hover:not(:disabled) { border-color:#0b2a6f !important; background:#f1f5f9 !important; }
 .room-availability-calendar .calendar-day-price.higher { color:#d97706 !important; }
 .room-availability-calendar .calendar-day-price.lower { color:#15803d !important; }
 .room-availability-calendar .calendar-days button.calendar-day.booked { border:1px solid #fca5a5 !important; color:#b91c1c !important; background:#fee2e2 !important; cursor:not-allowed; }
 .room-availability-calendar .calendar-day.booked .calendar-day-price { color:#b91c1c !important; }
-.room-availability-calendar .calendar-days button.calendar-day.past { border-color:transparent !important; color:#cbd5e1 !important; background:#f8fafc !important; cursor:not-allowed; }
-.room-availability-calendar .calendar-day.past .calendar-day-price { display:none; }
+.room-availability-calendar .calendar-days button.calendar-day.past:not(.booked) { border-color:transparent !important; color:#cbd5e1 !important; background:#f8fafc !important; cursor:not-allowed; }
+.room-availability-calendar .calendar-day.past:not(.booked) .calendar-day-price { display:none; }
+.room-availability-calendar .calendar-days button.calendar-day.booked:disabled { border-color:#f87171 !important; color:#991b1b !important; background:#fecaca !important; opacity:1; }
+.room-availability-calendar .calendar-day.booked .sold-out-label { color:#991b1b !important; font-weight:700; }
+.room-availability-calendar .calendar-day-price { display:block; width:100%; margin:0; }
 .room-availability-calendar .calendar-days button.calendar-day.blocked-by-booking { opacity:.4; cursor:not-allowed; }
 .room-availability-calendar .calendar-days button.calendar-day.selected { border-color:#0b2a6f !important; color:#fff !important; background:#0b2a6f !important; }
 .room-availability-calendar .calendar-days button.calendar-day.selected .calendar-day-number,
@@ -3907,8 +3910,12 @@
 .booking-stepper button{display:grid!important;place-items:center;width:44px!important;height:44px!important;margin:0!important;padding:0!important;border:1px solid #d5dce8!important;border-radius:50%!important;color:#0b2a5b!important;background:#fff!important;font-size:21px!important;line-height:1;cursor:pointer}
 .booking-stepper button:hover:not(:disabled){border-color:#0b2a5b!important;background:#f4f7fb!important}.booking-stepper button:focus-visible{outline:3px solid rgba(11,42,91,.16)}.booking-stepper button:disabled{color:#aab2be!important;background:#f2f4f7!important;cursor:not-allowed}
 .booking-stepper output{text-align:center;color:#0b2a5b;font-size:16px;font-weight:800}
-.booking-card-redesign>.capacity-note{display:flex;align-items:flex-start;gap:9px;margin:16px 0 20px;padding:12px;border-radius:10px;color:#3e4858;background:#fff8e1;font-size:13px;line-height:1.55}
-.booking-card-redesign>.capacity-note i{display:grid;place-items:center;flex:0 0 20px;width:20px;height:20px;border-radius:50%;color:#fff;background:#8a6100;font-size:12px;font-style:normal;font-weight:900}
+.booking-card-redesign>.capacity-note{display:flex;align-items:flex-start;gap:8px;margin:8px 0 12px;padding:8px 10px;border:1px solid #dce4ef;border-radius:8px;color:#3e4858;background:#f8fafc;font-size:12px;line-height:1.4}
+.booking-card-redesign>.capacity-note i{display:grid;place-items:center;flex:0 0 15px;width:15px;height:15px;margin-top:1px;border-radius:50%;color:#fff;background:#193868;font-size:10px;font-style:normal;font-weight:700}
+.booking-card-redesign .capacity-note-counts{display:flex;flex-wrap:wrap;gap:2px 10px;font-size:12px;font-weight:600}
+.booking-card-redesign>.capacity-note details{margin-top:3px}
+.booking-card-redesign>.capacity-note summary{color:#193868;cursor:pointer;font-size:12px;text-decoration:underline;text-underline-offset:2px}
+.booking-card-redesign>.capacity-note p{margin:4px 0 0;font-size:12px;line-height:1.45}
 .booking-card-redesign .booking-price-breakdown{position:relative;display:grid;gap:12px;margin:0!important;padding:0;border:0;transition:opacity .18s ease}
 .booking-card-redesign .booking-price-breakdown.is-loading>*:not(.quote-loading){opacity:.45}.booking-card-redesign .quote-loading{display:flex;align-items:center;gap:7px;color:#5b6577;font-size:12px}.quote-loading i{width:14px;height:14px;border:2px solid #d5dce8;border-top-color:#0b2a5b;border-radius:50%;animation:booking-spin .7s linear infinite}
 @keyframes booking-spin{to{transform:rotate(360deg)}}

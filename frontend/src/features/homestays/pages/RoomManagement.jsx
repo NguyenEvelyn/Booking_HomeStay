@@ -13,6 +13,7 @@ const defaultTypeId = homestay => homestay?.roomTypes?.[0]?.id || NEW_TYPE;
 const statusLabel = { Available: 'Còn trống', Occupied: 'Đang sử dụng', Cleaning: 'Đang dọn', Maintenance: 'Bảo trì', Inactive: 'Ngưng hoạt động' };
 const cleanLabel = { Clean: 'Sạch sẵn sàng', NeedCleaning: 'Cần dọn', InProgress: 'Đang dọn', Inspection: 'Chờ kiểm tra' };
 const emptyChecklist = { linenChanged: false, bathroomCleaned: false, amenitiesRestocked: false, equipmentChecked: false, note: '' };
+const emptyLostItem = { description: '', storageLocation: '', photoBase64: null, photoType: null };
 
 function RoomImage({ room, large = false }) {
   if (room.thumbnailUrl) {
@@ -43,6 +44,8 @@ export default function RoomManagement({ data, run }) {
   const [imageError, setImageError] = useState('');
   const [cleaningRoom, setCleaningRoom] = useState(null);
   const [checklist, setChecklist] = useState(emptyChecklist);
+  const [lostItem, setLostItem] = useState(null);
+  const [lostItemsOpen, setLostItemsOpen] = useState(false);
 
   useEffect(() => {
     if (!stay && data.homestays.length) {
@@ -179,16 +182,18 @@ export default function RoomManagement({ data, run }) {
     if (result) toast.success(result.message);
   };
 
-  const openCleaningChecklist = room => { setCleaningRoom(room); setChecklist(emptyChecklist); };
+  const openCleaningChecklist = room => { setCleaningRoom(room); setChecklist(emptyChecklist); setLostItem(null); };
   const completeCleaning = async event => {
     event.preventDefault();
+    if (lostItem?.readingPhoto) return;
     if (!checklist.linenChanged || !checklist.bathroomCleaned || !checklist.amenitiesRestocked || !checklist.equipmentChecked) {
       toast.error('Vui lòng hoàn tất đủ 4 mục kiểm tra trước khi bàn giao phòng.'); return;
     }
     setBusy(true);
-    const result = await run(() => homestayApi.updateRoomCleaning(cleaningRoom.homestayId, cleaningRoom.id, { action: 'complete', ...checklist }), false);
+    const result = await run(() => homestayApi.updateRoomCleaning(cleaningRoom.homestayId, cleaningRoom.id, { action: 'complete', ...checklist, lostItem }), false);
     setBusy(false);
     if (result) { setCleaningRoom(null); toast.success(result.message); }
+    else toast.error('Chưa lưu được bàn giao. Vui lòng kiểm tra thông tin và thử lại.');
   };
 
   const CleaningStatus = ({ room }) => {
@@ -289,6 +294,7 @@ export default function RoomManagement({ data, run }) {
       </div>
 
       <div className="room-results-bar" aria-live="polite">
+        {stay && <button type="button" className="lost-items-link" onClick={() => setLostItemsOpen(true)}>Đồ khách bỏ quên</button>}
         <p><b>{list.length}</b> phòng {search ? `phù hợp với “${search}”` : `tại ${activeHomestay?.name || 'cơ sở đang chọn'}`}</p>
         <span>{view === 'table' ? 'Chế độ bảng' : 'Chế độ lưới'}</span>
       </div>
@@ -537,7 +543,130 @@ export default function RoomManagement({ data, run }) {
           </form>
         </div>
       )}
-      {cleaningRoom && <div className="room-modal cleaning-modal" role="presentation" onMouseDown={e=>e.target===e.currentTarget&&setCleaningRoom(null)}><form onSubmit={completeCleaning} role="dialog" aria-modal="true" aria-labelledby="cleaning-title"><header><div><small>BÀN GIAO PHÒNG</small><h2 id="cleaning-title">Hoàn tất dọn phòng {cleaningRoom.roomNumber}</h2><p>Kiểm tra đủ các hạng mục trước khi chuyển phòng sang sẵn sàng.</p></div><button type="button" className="room-modal-close" onClick={()=>setCleaningRoom(null)} aria-label="Đóng"><HostIcon name="close" size={20}/></button></header><div className="cleaning-checklist">{[['linenChanged','Đã thay ga, gối và khăn'],['bathroomCleaned','Đã vệ sinh phòng tắm'],['amenitiesRestocked','Đã bổ sung nước và vật dụng'],['equipmentChecked','Đã kiểm tra thiết bị trong phòng']].map(([key,label])=><label key={key}><input type="checkbox" checked={checklist[key]} onChange={e=>setChecklist(old=>({...old,[key]:e.target.checked}))}/><span><HostIcon name="checkCircle" size={18}/>{label}</span></label>)}<label className="cleaning-note"><span>Ghi chú bàn giao (tùy chọn)</span><textarea rows="3" value={checklist.note} onChange={e=>setChecklist(old=>({...old,note:e.target.value}))} placeholder="Đồ thất lạc, thiết bị cần theo dõi..."/></label></div><footer><button type="button" className="secondary" onClick={()=>setCleaningRoom(null)}>Để sau</button><button type="submit" disabled={busy}>{busy?'Đang cập nhật...':'Xác nhận sạch & sẵn sàng'}</button></footer></form></div>}
+      {cleaningRoom && <div className="room-modal cleaning-modal" role="presentation">
+        <form onSubmit={completeCleaning} role="dialog" aria-modal="true" aria-labelledby="cleaning-title">
+          <header><div><h2 id="cleaning-title">Hoàn tất dọn phòng {cleaningRoom.roomNumber}</h2>
+            <p>Kiểm tra đủ các hạng mục trước khi chuyển phòng sang sẵn sàng.</p></div>
+            <button type="button" className="room-modal-close" disabled={busy} onClick={() => setCleaningRoom(null)} aria-label="Đóng"><HostIcon name="close" size={20}/></button>
+          </header>
+          <div className="cleaning-checklist">
+            {[
+              ['linenChanged', 'Đã thay ga, gối và khăn'],
+              ['bathroomCleaned', 'Đã vệ sinh phòng tắm'],
+              ['amenitiesRestocked', 'Đã bổ sung nước và vật dụng'],
+              ['equipmentChecked', 'Đã kiểm tra thiết bị trong phòng']
+            ].map(([key, label]) => <label key={key}><input type="checkbox" checked={checklist[key]}
+              onChange={e => setChecklist(old => ({ ...old, [key]: e.target.checked }))}/><span><HostIcon name="checkCircle" size={18}/>{label}</span></label>)}
+            <LostItemFields value={lostItem} setValue={setLostItem} />
+            <label className="cleaning-note"><span>Ghi chú bàn giao (tùy chọn)</span>
+              <textarea rows="2" value={checklist.note} onChange={e => setChecklist(old => ({ ...old, note: e.target.value }))} placeholder="Thiết bị hoặc hạng mục cần theo dõi…"/>
+            </label>
+          </div>
+          <footer><button type="button" className="secondary" disabled={busy} onClick={() => setCleaningRoom(null)}>Để sau</button>
+            <button type="submit" disabled={busy}>{busy ? 'Đang cập nhật…' : 'Xác nhận sạch & sẵn sàng'}</button></footer>
+        </form>
+      </div>}
+      {lostItemsOpen && <LostItemsDialog key={stay} homestayId={stay} close={() => setLostItemsOpen(false)} />}
     </section>
   );
+}
+
+function LostItemFields({ value, setValue }) {
+  const [photoError, setPhotoError] = useState('');
+  const patch = changes => setValue(current => current ? { ...current, ...changes } : current);
+  const selectPhoto = event => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setPhotoError('');
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 3_000_000) {
+      setPhotoError('Chọn ảnh JPG, PNG hoặc WEBP tối đa 3 MB.');
+      return;
+    }
+    patch({ readingPhoto: true });
+    const reader = new FileReader();
+    reader.onload = () => patch({ photoBase64: String(reader.result).split(',')[1], photoType: file.type, readingPhoto: false });
+    reader.onerror = () => { patch({ readingPhoto: false }); setPhotoError('Không đọc được ảnh. Hãy chọn lại.'); };
+    reader.readAsDataURL(file);
+  };
+
+  return <fieldset className="lost-item-fields">
+    <legend>Có đồ khách để quên?</legend>
+    <div className="lost-item-options">
+      <button type="button" aria-pressed={!value} disabled={value?.readingPhoto} onClick={() => { setValue(null); setPhotoError(''); }}>Không có</button>
+      <button type="button" aria-pressed={Boolean(value)} onClick={() => setValue(current => current ?? emptyLostItem)}>Có, ghi nhận</button>
+    </div>
+    {value && <>
+      <label>Mô tả món đồ<input required maxLength={255} value={value.description} placeholder="Ví dụ: Sạc trắng cạnh đầu giường" onChange={e => patch({ description: e.target.value })}/></label>
+      <label>Nơi cất giữ<input required maxLength={160} value={value.storageLocation} placeholder="Ví dụ: Tủ lễ tân, ngăn 2" onChange={e => patch({ storageLocation: e.target.value })}/></label>
+      <p>Ảnh tùy chọn. Tránh chụp thông tin trên giấy tờ hoặc thẻ ngân hàng.</p>
+      <div className="lost-item-options">
+        <label>Chụp ảnh<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" disabled={value.readingPhoto} onChange={selectPhoto}/></label>
+        <label>Chọn ảnh<input type="file" accept="image/jpeg,image/png,image/webp" disabled={value.readingPhoto} onChange={selectPhoto}/></label>
+      </div>
+      {photoError && <p role="alert">{photoError}</p>}
+      {value.photoBase64 && <div className="lost-item-preview">
+        <img src={`data:${value.photoType};base64,${value.photoBase64}`} alt="Xem trước ảnh đồ bỏ quên"/>
+        <button type="button" disabled={value.readingPhoto} onClick={() => patch({ photoBase64: null, photoType: null })}>Bỏ ảnh</button>
+      </div>}
+    </>}
+  </fieldset>;
+}
+
+const lostItemStatus = { Held: 'Đang giữ', Contacted: 'Đã liên hệ', Returned: 'Đã trả' };
+
+function LostItemsDialog({ homestayId, close }) {
+  const [items, setItems] = useState(null);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [photo, setPhoto] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    homestayApi.lostItems(homestayId)
+      .then(data => { if (active) setItems(data); })
+      .catch(error => { if (active) setMessage(error.message); });
+    return () => { active = false; };
+  }, [homestayId]);
+
+  const changeStatus = async (item, status) => {
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await homestayApi.updateLostItem(homestayId, item.id, status);
+      setItems(current => current.map(row => row.id === item.id ? { ...row, status: result.status } : row));
+    } catch (error) { setMessage(error.message); }
+    finally { setBusy(false); }
+  };
+  const showPhoto = async item => {
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await homestayApi.lostItemPhoto(homestayId, item.id);
+      setPhoto({ id: item.id, src: `data:${result.contentType};base64,${result.base64}` });
+    } catch (error) { setMessage(error.message); }
+    finally { setBusy(false); }
+  };
+
+  return <div className="room-modal">
+    <form className="lost-items-dialog" role="dialog" aria-modal="true" aria-labelledby="lost-items-title" onSubmit={e => e.preventDefault()}>
+      <header><h2 id="lost-items-title">Đồ khách bỏ quên</h2><button type="button" className="room-modal-close" aria-label="Đóng" onClick={close}><HostIcon name="close" size={20}/></button></header>
+      <section className="lost-items-list">
+        {message && <p role="alert">{message}</p>}
+        {!items && !message && <p role="status">Đang tải…</p>}
+        {items?.length === 0 && <p>Chưa ghi nhận đồ bỏ quên tại homestay này.</p>}
+        {items?.map(item => <article key={item.id}>
+          <strong>{item.description}</strong> <small>{lostItemStatus[item.status]}</small>
+          <p>Phòng {item.roomNumber} · {new Date(item.createdAt).toLocaleString('vi-VN')}</p>
+          <p>Nơi cất giữ: {item.storageLocation}</p>
+          <div className="lost-item-options">
+            {item.hasPhoto && <button type="button" disabled={busy} onClick={() => photo?.id === item.id ? setPhoto(null) : showPhoto(item)}>{photo?.id === item.id ? 'Ẩn ảnh' : 'Xem ảnh'}</button>}
+            {item.status === 'Held' && <button type="button" disabled={busy} onClick={() => changeStatus(item, 'Contacted')}>Đánh dấu đã liên hệ</button>}
+            {item.status !== 'Returned' && <button type="button" disabled={busy} onClick={() => changeStatus(item, 'Returned')}>Đánh dấu đã trả</button>}
+          </div>
+          {photo?.id === item.id && <img src={photo.src} alt={item.description}/>}
+        </article>)}
+      </section>
+    </form>
+  </div>;
 }

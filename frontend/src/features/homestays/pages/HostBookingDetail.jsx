@@ -145,6 +145,7 @@ export default function BookingDetail({ item: initialItem, initialStage = null, 
 
   // 5. State Đổi phòng (Module III)
   const [availableRooms, setAvailableRooms] = useState([]);
+  const [roomListError, setRoomListError] = useState(null);
   const [loadingRooms, setLoadingRooms] = useState(false);
   const [selectedNewRoomId, setSelectedNewRoomId] = useState('');
   const [isHomestayFault, setIsHomestayFault] = useState(false);
@@ -450,19 +451,25 @@ export default function BookingDetail({ item: initialItem, initialStage = null, 
   // 5. Thao tác Đổi phòng (Module III)
   const loadAvailableRooms = async () => {
     setLoadingRooms(true);
+    setAvailableRooms([]);
+    setRoomListError(null);
     setSelectedNewRoomId('');
     setRoomChangeMessage('');
     try {
       const res = await homestayApi.getAvailableRoomsForChange(item.id);
       setAvailableRooms(res.availableRooms || []);
     } catch (err) {
-      toast.error(err.message || 'Lỗi khi tải danh sách phòng trống.');
+      setRoomListError({
+        message: err.message || 'Không thể kiểm tra phòng trống.',
+        retryable: !err.status || err.status === 429 || err.status >= 500,
+      });
     } finally {
       setLoadingRooms(false);
     }
   };
 
   const handleChangeRoom = async () => {
+    if (loadingRooms || roomListError) return;
     if (!selectedNewRoomId) {
       toast.warning('Vui lòng chọn phòng mới muốn chuyển sang.');
       return;
@@ -3379,7 +3386,12 @@ export default function BookingDetail({ item: initialItem, initialStage = null, 
                 <div className="field-group" style={{ marginBottom: '14px' }}>
                   <label>Chọn phòng trống mới muốn chuyển sang <span className="req">*</span></label>
                   {loadingRooms ? (
-                    <div style={{ padding: '10px', color: '#64748b' }}>Đang tải danh sách phòng trống...</div>
+                    <div role="status" style={{ padding: '10px', color: '#64748b' }}>Đang kiểm tra phòng trống…</div>
+                  ) : roomListError ? (
+                    <div className="bo-message error" role="alert">
+                      <div>{roomListError.message}</div>
+                      {roomListError.retryable && <button type="button" onClick={loadAvailableRooms}>Thử lại</button>}
+                    </div>
                   ) : (
                     availableRooms.length ? (
                       <select
@@ -3528,7 +3540,7 @@ export default function BookingDetail({ item: initialItem, initialStage = null, 
                   type="button"
                   className="btn-modal-submit"
                   onClick={handleChangeRoom}
-                  disabled={roomChangeSaving || !selectedNewRoomId || !changeReason.trim()}
+                  disabled={roomChangeSaving || loadingRooms || Boolean(roomListError) || !selectedNewRoomId || !changeReason.trim()}
                 >
                   {roomChangeSaving ? 'Đang xử lý đổi phòng...' : 'Xác nhận Đổi phòng'}
                 </button>

@@ -17,7 +17,8 @@ public sealed record HostCancellationDecisionRequest(bool Approve);
 public sealed record HostBookingNoteRequest(string? Note);
 public sealed record HostOfflinePaymentRequest(string Method);
 public sealed record RoomCleaningRequest(string Action, bool LinenChanged = false, bool BathroomCleaned = false,
-    bool AmenitiesRestocked = false, bool EquipmentChecked = false, string? Note = null);
+    bool AmenitiesRestocked = false, bool EquipmentChecked = false, string? Note = null, LostItemInput? LostItem = null);
+public sealed record LostItemInput(string Description, string StorageLocation, string? PhotoBase64, string? PhotoType);
 public sealed record HostTimingAdjustmentRequest(string? CheckInTime, string? CheckOutTime, decimal? EarlyCheckInFee, decimal? LateCheckoutFee, string? Note);
 
 public sealed record HostActualGuestsRequest(
@@ -288,6 +289,13 @@ public sealed partial class HostHomestaysController(IHomestayQueryService servic
     [HttpPost("{id:long}/rooms/{roomId:long}/cleaning")]
     public async Task<IActionResult> UpdateRoomCleaning(long id, long roomId, RoomCleaningRequest request)
     {
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            SELECT r.room_id FROM rooms r JOIN room_types t ON t.room_type_id = r.room_type_id
+            JOIN homestays h ON h.homestay_id = t.homestay_id
+            WHERE r.room_id = {roomId} AND h.homestay_id = {id} AND h.host_id = {HostId}
+            FOR UPDATE OF r
+            """);
         var room = await db.Rooms.SingleOrDefaultAsync(r => r.Id == roomId && r.RoomType.HomestayId == id && r.RoomType.Homestay.HostId == HostId);
         if (room is null) return NotFound(new { message = "Không tìm thấy phòng." });
         var now = DateTime.UtcNow;
@@ -302,12 +310,34 @@ public sealed partial class HostHomestaysController(IHomestayQueryService servic
             if (room.CleaningStatus != "InProgress") return Conflict(new { message = "Hãy bắt đầu dọn phòng trước khi xác nhận hoàn tất." });
             if (!request.LinenChanged || !request.BathroomCleaned || !request.AmenitiesRestocked || !request.EquipmentChecked)
                 return BadRequest(new { message = "Vui lòng hoàn tất toàn bộ checklist vệ sinh." });
+            if (request.LostItem is { } lost)
+            {
+                var description = lost.Description?.Trim();
+                var location = lost.StorageLocation?.Trim();
+                if (string.IsNullOrEmpty(description) || description.Length > 255 || string.IsNullOrEmpty(location) || location.Length > 160)
+                    return BadRequest(new { message = "Nhập mô tả và nơi cất giữ đồ bỏ quên." });
+                byte[]? photo = null;
+                if (lost.PhotoBase64 is { } encoded)
+                {
+                    if (encoded.Length > 4_000_000) return BadRequest(new { message = "Ảnh tối đa 3 MB." });
+                    try { photo = Convert.FromBase64String(encoded); }
+                    catch (FormatException) { return BadRequest(new { message = "Ảnh không hợp lệ." }); }
+                    if (photo.Length > 3_000_000 || !ImageUpload.MatchesSignature(photo, lost.PhotoType ?? ""))
+                        return BadRequest(new { message = "Chỉ nhận ảnh JPG, PNG hoặc WEBP tối đa 3 MB." });
+                }
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO room_lost_items (homestay_id, room_number, description, storage_location, recorded_by, created_at, photo, photo_type)
+                    VALUES ({id}, {room.RoomNumber}, {description}, {location}, {HostId}, {now},
+                            NULLIF({photo ?? Array.Empty<byte>()}, ''::bytea), NULLIF({(photo is null ? "" : lost.PhotoType ?? "")}, ''))
+                    """);
+            }
             room.CleaningStatus = "Clean"; room.CleaningCompletedAt = now; room.Status = "Available";
             room.CleaningChecklistJson = JsonSerializer.Serialize(new { request.LinenChanged, request.BathroomCleaned, request.AmenitiesRestocked, request.EquipmentChecked, note = request.Note?.Trim(), completedBy = HostId });
             room.UpdatedAt = now;
         }
         else return BadRequest(new { message = "Thao tác vệ sinh không hợp lệ." });
         await db.SaveChangesAsync();
+        await transaction.CommitAsync();
         return Ok(new { message = request.Action == "start" ? $"Đã bắt đầu dọn phòng {room.RoomNumber}." : $"Phòng {room.RoomNumber} đã sạch và sẵn sàng đón khách." });
     }
 

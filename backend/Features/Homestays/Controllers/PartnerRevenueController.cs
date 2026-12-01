@@ -18,7 +18,7 @@ namespace HomestayAuth.Api.Features.Homestays.Controllers;
 public sealed class PartnerRevenueController(AppDbContext db, HomestayAuth.Api.Features.Bookings.VoucherService voucherService) : ControllerBase
 {
     private long HostId => long.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-    private static readonly HashSet<string> RevenueStatuses = ["Confirmed", "CheckedIn", "Completed"];
+    private static readonly HashSet<string> RevenueStatuses = ["Confirmed", "CheckedIn", "CheckedOut", "Completed"];
 
     [HttpGet("summary")]
     public async Task<IActionResult> Summary([FromQuery] DateOnly? from, [FromQuery] DateOnly? to,
@@ -81,6 +81,24 @@ public sealed class PartnerRevenueController(AppDbContext db, HomestayAuth.Api.F
                     adr = roomSold == 0 ? 0 : Round(roomRevenue / roomSold), revpar = roomCapacity == 0 ? 0 : Round(roomRevenue / roomCapacity)
                 };
             }).OrderByDescending(x => x.revenue).ThenBy(x => x.room).ToList();
+            var assignedRoomIds = roomInventory.Where(x => x.HomestayId == h.Id).Select(x => x.Id).ToHashSet();
+            var unassigned = rows.Where(b => !b.Details.Any() ||
+                b.Details.Any(d => !d.RoomId.HasValue || !assignedRoomIds.Contains(d.RoomId.Value))).ToList();
+            if (unassigned.Count > 0)
+            {
+                decimal UnassignedAmount(Booking booking, decimal amount) => !booking.Details.Any()
+                    ? amount
+                    : booking.Details.Where(d => !d.RoomId.HasValue || !assignedRoomIds.Contains(d.RoomId.Value))
+                        .Sum(d => AllocatedAmount(booking, d, amount));
+                rooms.Insert(0, new
+                {
+                    roomId = -h.Id, room = "Chưa gán phòng", roomType = "—", Status = "Unassigned",
+                    revenue = Round(unassigned.Sum(b => UnassignedAmount(b, NetPaid(b, paymentMethod, period.From, period.To)))),
+                    refunds = Round(unassigned.Sum(b => UnassignedAmount(b, Refunds(b, paymentMethod, period.From, period.To)))),
+                    bookings = unassigned.Count, soldNights = 0, capacityNights = 0, occupancyRate = Rate(0, 0),
+                    adr = Round(0), revpar = Round(0)
+                });
+            }
             return new { id = h.Id, name = h.Name, revenue = Round(revenue), bookings = rows.Count, occupancyRate = Rate(sold, capacity), adr = sold == 0 ? 0 : Round(rows.Sum(x => x.RoomAmount) / sold), rooms };
         }).OrderByDescending(x => x.revenue).ToList();
         var rankingTotal = ranking.Sum(x => x.revenue);
@@ -111,14 +129,14 @@ public sealed class PartnerRevenueController(AppDbContext db, HomestayAuth.Api.F
             roomPerformance,
             revenueAlerts = new
             {
-                roomsWithoutRevenue = roomPerformance.Count(x => x.revenue <= 0 && x.Status is not "Inactive" and not "Maintenance"),
+                roomsWithoutRevenue = roomPerformance.Count(x => x.revenue <= 0 && x.Status is not "Inactive" and not "Maintenance" and not "Unassigned"),
                 lowOccupancyRooms = roomPerformance.Count(x => x.capacityNights > 0 && x.occupancyRate < 30),
                 depositOutstanding = current.Outstanding,
                 refunds = current.Refunds
             },
             statusBreakdown = statusRows.Select(x => new { x.status, x.count, percentage = Rate(x.count, statusTotal) }),
             cancellationRate = Rate(statusRows.Where(x => x.status == "Cancelled").Sum(x => x.count), statusTotal),
-            completionRate = Rate(statusRows.Where(x => x.status == "Completed").Sum(x => x.count), statusTotal)
+            completionRate = Rate(statusRows.Where(x => x.status is "CheckedOut" or "Completed").Sum(x => x.count), statusTotal)
         };
         return Ok(response);
     }

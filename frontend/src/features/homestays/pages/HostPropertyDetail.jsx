@@ -26,6 +26,44 @@ function LabeledInput({ label, ...props }) {
   return <label><span>{label}</span><input {...props} /></label>;
 }
 
+function ListingReadiness({ data, navigate, run, dirty }) {
+  const [submitting, setSubmitting] = useState(false);
+  const imageCount = data.images.length;
+  const roomCount = data.roomTypes.reduce((total, type) => total + type.rooms.length, 0);
+  const remaining = Number(!imageCount) + Number(!roomCount);
+  const cover = data.images.find(image => image.isThumbnail) ?? data.images[0];
+
+  const submit = async () => {
+    setSubmitting(true);
+    try { await run(() => homestayApi.submitHomestay(data.id)); }
+    finally { setSubmitting(false); }
+  };
+
+  return <aside className="listing-readiness property-tab-card" aria-label="Hoàn thiện niêm yết">
+    <h3>Hoàn thiện niêm yết</h3>
+    <p>{2 - remaining}/2 điều kiện gửi duyệt đã đạt</p>
+    <ul>
+      <li><button type="button" onClick={() => navigate('general')}>Thông tin cơ bản <small>Đã lưu</small></button></li>
+      <li><button type="button" onClick={() => navigate('images')}>Ảnh homestay <small>{imageCount ? `${imageCount} ảnh` : 'Cần ít nhất 1 ảnh'}</small></button></li>
+      <li><button type="button" onClick={() => navigate('room-types')}>Phòng và giá <small>{roomCount ? `${roomCount} phòng` : 'Cần ít nhất 1 phòng'}</small></button></li>
+      <li><button type="button" onClick={() => navigate('amenities')}>Tiện nghi <small>Tùy chọn</small></button></li>
+      <li><button type="button" onClick={() => navigate('policies')}>Chính sách lưu trú <small>Xem lại</small></button></li>
+    </ul>
+    <details className="listing-preview">
+      <summary>Xem trước thông tin khách sẽ thấy</summary>
+      {cover && <img src={cover.url} alt={cover.caption || data.name} />}
+      <strong>{data.name}</strong>
+      <p>{[data.addressLine, data.ward, data.district, data.province].filter(Boolean).join(', ')}</p>
+      <p>Nhận phòng {String(data.checkInTime).slice(0, 5)} · Trả phòng {String(data.checkOutTime).slice(0, 5)}</p>
+      <p>{data.description}</p>
+    </details>
+    <button className="listing-submit" type="button" disabled={Boolean(remaining) || dirty || submitting} onClick={submit}>
+      {submitting ? 'Đang gửi…' : 'Gửi Admin duyệt'}
+    </button>
+    <p aria-live="polite">{remaining ? 'Bổ sung các mục bắt buộc để gửi duyệt.' : dirty ? 'Lưu thay đổi trước khi gửi duyệt.' : 'Hồ sơ đã đủ điều kiện gửi duyệt.'}</p>
+  </aside>;
+}
+
 export default function HostPropertyDetail({ data, amenities, back, run }) {
   const [tab, setTab] = useState(tabFromUrl);
   const [pendingTab, setPendingTab] = useState('');
@@ -45,18 +83,25 @@ export default function HostPropertyDetail({ data, amenities, back, run }) {
   };
   const leave = () => { setDirty(false); const next = pendingTab; setPendingTab(''); const url = new URL(window.location.href); url.searchParams.set('tab', next); window.history.pushState({}, '', url); setTab(next); };
 
+  const canSubmit = data.status === 'Draft' || data.status === 'Rejected';
+  const statusLabel = { Draft: 'Bản nháp', Rejected: 'Cần chỉnh sửa', Pending: 'Chờ duyệt', Approved: 'Đã duyệt' }[data.status] ?? data.status;
   return <div className="property-detail-page">
     <div className="property-sticky-head">
       <button className="back-link" onClick={back}><HostIcon name="arrowLeft" size={14} /> Danh sách Homestay</button>
-      <div className="property-heading"><div><small>HỒ SƠ NIÊM YẾT</small><h2>#{data.id} · {data.name}</h2></div><span className={`status status-${data.status.toLowerCase()}`}>{data.status === 'Approved' ? 'Đã duyệt' : data.status}</span></div>
+      <div className="property-heading"><div><small>HỒ SƠ NIÊM YẾT</small><h2>#{data.id} · {data.name}</h2></div><span className={`status status-${data.status.toLowerCase()}`}>{statusLabel}</span></div>
       <nav className="property-tabs" aria-label="Chi tiết Homestay">{tabs.map(([key, label]) => <button key={key} className={tab === key ? 'active' : ''} onClick={() => navigate(key)}>{label}</button>)}</nav>
     </div>
     {pendingTab && <div className="inline-leave-warning"><span>Bạn có thay đổi chưa lưu trong tab này.</span><button onClick={() => setPendingTab('')}>Ở lại</button><button onClick={leave}>Bỏ thay đổi và chuyển tab</button></div>}
+    <div className={canSubmit ? 'listing-workspace' : undefined}>
+    {canSubmit && <ListingReadiness data={data} navigate={navigate} run={run} dirty={dirty} />}
+    <div className="listing-workspace-content">
     {tab === 'general' && <GeneralTab data={data} run={run} setPageDirty={setDirty} />}
     {tab === 'amenities' && <AmenitiesTab data={data} amenities={amenities} run={run} setPageDirty={setDirty} />}
     {tab === 'images' && <ImagesTab data={data} run={run} />}
     {tab === 'room-types' && <RoomTypesTab data={data} run={run} setPageDirty={setDirty} />}
     {tab === 'policies' && <PolicyEditor homestayId={data.id} />}
+    </div>
+    </div>
   </div>;
 }
 

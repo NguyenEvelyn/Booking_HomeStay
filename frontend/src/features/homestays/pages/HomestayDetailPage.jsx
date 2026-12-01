@@ -529,6 +529,7 @@ export default function HomestayDetailPage({ id, initialSearch, user, onOpenHome
   useEffect(() => {
     if (!selectedRoom?.id) { setRoomCalendarData(null); return undefined; }
     let active = true;
+    setRoomCalendarData(previous => previous?.roomTypeId === selectedRoom.id ? previous : null);
     setCalendarLoading(true);
     homestayApi.roomCalendar(selectedRoom.id, 6)
       .then((result) => { if (active) setRoomCalendarData(result); })
@@ -738,7 +739,16 @@ export default function HomestayDetailPage({ id, initialSearch, user, onOpenHome
     return parts.join(' ');
   })() : '';
   const maximumAdults = selectedRoom ? (selectedRoom.extraGuestAllowed ? selectedRoom.maxCapacity : selectedRoom.baseCapacity) * roomQuantity : 1;
-  const maximumGuests = selectedRoom ? maximumAdults + (selectedRoom.maxExtraChildren ?? 2) * roomQuantity : 1;
+  const extraChildrenPerRoom = Math.max(0, selectedRoom?.maxExtraChildren ?? 0);
+  const extraChildrenLimit = extraChildrenPerRoom * roomQuantity;
+  const includedChildSlots = Math.max(0, includedAdultCount - adultCount);
+  const extraChildrenUsed = extraChildCount + smallChildCount;
+  const usedIncludedSlots = Math.min(includedAdultCount, adultCount + tallChildCount);
+  const nextAdultExtraChildren = Math.max(0, tallChildCount - Math.max(0, includedAdultCount - adultCount - 1)) + smallChildCount;
+  const adultStepperMax = nextAdultExtraChildren > extraChildrenLimit ? adultCount : maximumAdults;
+  const childIncrementAvailable = extraChildrenUsed < extraChildrenLimit || tallChildCount < includedChildSlots;
+  const partySurcharge = extraAdultCount * (selectedRoom?.extraGuestFee || 0)
+    + extraChildCount * (selectedRoom?.extraChildFee || 0);
   // Switch to a suggested room type/quantity while keeping the party the guest entered.
   const switchRoom = async (room, quantity) => {
     setSelectedRoom(room); setRoomQuantity(quantity); setShowPaymentPage(false); setActiveRoomImage(0); setOccupancyIssue(null); setBookingError('');
@@ -1472,11 +1482,11 @@ export default function HomestayDetailPage({ id, initialSearch, user, onOpenHome
                     <div className="calendar-days">{calendarWeeks.map((week, weekIndex) => <div className="calendar-week" key={`week-${weekIndex}`}>{week.map((item) => {
                       if (!item.current) return <span key={item.value} className="calendar-day-blank" aria-hidden="true" />;
                       const booked = isBookedDate(item.value); const past = item.value < todayValue;
-                      const selected = item.value === arrival || item.value === departure;
-                      const inRange = arrival && departure && item.value > arrival && item.value < departure;
+                      const selected = !booked && (item.value === arrival || item.value === departure);
+                      const inRange = !booked && arrival && departure && item.value > arrival && item.value < departure;
                       const dayInfo = roomCalendarData?.dailyStatus?.[item.value];
                       const showPrice = !past && !booked && dayInfo?.price != null;
-                      const blockedByBooked = Boolean(nearestBookedAfterArrival && item.value >= nearestBookedAfterArrival && item.value !== arrival);
+                      const blockedByBooked = Boolean(!booked && nearestBookedAfterArrival && item.value >= nearestBookedAfterArrival && item.value !== arrival);
                       const unavailable = past || booked || blockedByBooked;
                       const priceClass = dayInfo?.isSpecial ? (dayInfo.isHigher ? 'higher' : 'lower') : '';
                       const ariaStatus = booked ? 'hết phòng' : past ? 'đã qua' : unavailable ? 'không thể chọn' : 'còn trống';
@@ -1496,13 +1506,29 @@ export default function HomestayDetailPage({ id, initialSearch, user, onOpenHome
                 </div>}
                 {isDayUse&&<div className="day-use-duration"><div><b>Thời lượng sử dụng</b><small>Trong khung {String(policy.document.dayUse.from).slice(0,5)}–{String(policy.document.dayUse.to).slice(0,5)}</small></div><select aria-label="Thời lượng đặt phòng trong ngày" value={dayUseHours} onChange={e=>setDayUseHours(Number(e.target.value))}><option value="3">Tối đa 3 giờ · {policy.document.dayUse.upToThreeHoursPercent}%</option><option value="6">Tối đa 6 giờ · {policy.document.dayUse.upToSixHoursPercent}%</option><option value="9">Trên 6 giờ · {policy.document.dayUse.overSixHoursPercent}%</option></select></div>}
                 <div className="booking-steppers">
-                  <BookingStepper label="Người lớn" description="Từ 12 tuổi" value={adultCount} min={1} max={Math.max(1,maximumAdults)} onChange={(value)=>{setAdultCount(value);setBookingError('')}}/>
-                  <BookingStepper label="Trẻ em cao từ 1m2" description={Number(selectedRoom?.extraChildFee) > 0 ? `Dưới 12 tuổi · tính vào sức chứa, ở thêm phụ thu ${money(selectedRoom.extraChildFee)}/đêm` : 'Dưới 12 tuổi · tính vào sức chứa'} value={tallChildCount} min={0} max={Math.max(0,maximumGuests-adultCount-smallChildCount)} onChange={(value)=>{setChildCount(value+smallChildCount);setBookingError('')}}/>
-                  <BookingStepper label="Trẻ em dưới 1m2" description="Miễn phí, không tính vào sức chứa" value={smallChildCount} min={0} max={Math.max(0,maximumGuests-adultCount-tallChildCount)} onChange={(value)=>{setSmallChildCount(value);setChildCount(tallChildCount+value);setBookingError('')}}/>
+                  <BookingStepper label="Người lớn" description="Từ 12 tuổi" value={adultCount} min={1} max={Math.max(1, adultStepperMax)} onChange={(value)=>{setAdultCount(value);setBookingError('')}}/>
+                  <BookingStepper label="Trẻ em cao từ 1,2 m" description="Dưới 12 tuổi · Dùng 1 suất trong giá phòng" value={tallChildCount} min={0} max={Math.max(0, includedChildSlots + extraChildrenLimit - smallChildCount)} onChange={(value)=>{setChildCount(value+smallChildCount);setBookingError('')}}/>
+                  <BookingStepper label="Trẻ em dưới 1,2 m" description="Dưới 12 tuổi · Miễn phí trong giới hạn" value={smallChildCount} min={0} max={Math.max(0, extraChildrenLimit - extraChildCount)} onChange={(value)=>{setSmallChildCount(value);setChildCount(tallChildCount+value);setBookingError('')}}/>
                   {!singleRoomType && <BookingStepper label="Số phòng" description={selectedRoomAvailableCount==null?'Chọn ngày để kiểm tra':`Tối đa ${maximumRooms} phòng còn trống`} value={roomQuantity} min={1} max={maximumRooms} onChange={(quantity)=>{setRoomQuantity(quantity);const allowed=(selectedRoom.extraGuestAllowed?selectedRoom.maxCapacity:selectedRoom.baseCapacity)*quantity;setAdultCount(value=>Math.max(1,Math.min(value,allowed)));setChildCount(value=>Math.min(value,Math.max(0,allowed-adultCount)));setBookingError('')}}/>}
                   {occupancyIssue && <div className="occupancy-suggestions" role="alert"><b>{occupancyIssue.message}</b>{occupancyIssue.suggestions.length === 0 ? <small>Hiện không còn phòng phù hợp cho đoàn trong những ngày này.</small> : occupancyIssue.suggestions.map((x) => <button type="button" key={`${x.kind}-${x.roomTypeId}-${x.quantity}`} onClick={() => chooseSuggestion(x)}><span>{x.kind === 'ChangeRoom' ? 'Đổi sang' : x.kind === 'AddRoom' ? `Đặt ${x.quantity} phòng` : 'Homestay khác:'} <b>{x.kind === 'OtherHomestay' ? `${x.homestayName} · ${x.roomTypeName}` : x.roomTypeName}</b></span><small>{x.capacity} người/phòng{x.maxExtraChildren > 0 ? ` + ${x.maxExtraChildren} trẻ ở thêm` : ''} · {money(x.basePrice)}/đêm/phòng{x.kind !== 'OtherHomestay' && x.nightlyDifference > 0 ? ` (thêm ${money(x.nightlyDifference)}/đêm)` : ''}</small></button>)}</div>}
                 </div>
-                <div className="capacity-note"><i aria-hidden="true">i</i><span>{capacityNote}</span></div>
+                <div className="capacity-note">
+                  <i aria-hidden="true">i</i>
+                  <div>
+                    <div aria-live="polite">
+                      <div className="capacity-note-counts">
+                        <span>{usedIncludedSlots}/{includedAdultCount} suất đã dùng</span>
+                        {extraChildrenUsed > 0 && <span>{extraChildrenUsed}/{extraChildrenLimit} trẻ ở thêm</span>}
+                      </div>
+                      {partySurcharge > 0 && <div>Phụ thu khách ở thêm: {money(partySurcharge)}/{isDayUse ? 'lượt' : 'đêm'}</div>}
+                      {!childIncrementAvailable && <div>{extraChildrenLimit > 0 ? 'Đã đạt giới hạn trẻ ở thêm.' : 'Phòng không nhận trẻ ở thêm ngoài số suất.'} Hãy chọn phòng lớn hơn hoặc đặt thêm phòng nếu có.</div>}
+                    </div>
+                    <details>
+                      <summary>Chính sách sức chứa</summary>
+                      <p>{capacityNote} Mỗi phòng cần ít nhất 1 người lớn.</p>
+                    </details>
+                  </div>
+                </div>
                 {(bookingNights > 0 || isDayUse) && (
                   <div className={`booking-price-breakdown ${quoteLoading?'is-loading':''}`} aria-live="polite" aria-busy={quoteLoading}>
                     {quoteLoading&&<div className="quote-loading"><i/> Đang cập nhật giá…</div>}
