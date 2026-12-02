@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.RegularExpressions;
 using HomestayAuth.Api.Features.Auth.DTOs;
 using HomestayAuth.Api.Features.Auth.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -113,37 +114,59 @@ public class AuthController(IAuthService authService, IWebHostEnvironment enviro
     }
 
     [HttpGet("external/{provider}")]
-    public async Task<IActionResult> ExternalLogin(string provider)
+    [EnableRateLimiting("auth-login")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> ExternalLogin(string provider, string? origin, string? challenge)
     {
         provider = provider.Equals("google", StringComparison.OrdinalIgnoreCase) ? "Google"
             : provider.Equals("facebook", StringComparison.OrdinalIgnoreCase) ? "Facebook" : "";
         if (string.IsNullOrEmpty(provider)) return BadRequest(new { message = "Nhà cung cấp không hợp lệ." });
+        var clientOrigin = ExternalAuthRedirect.ResolveOrigin(origin);
+        if (clientOrigin is null || challenge is null || !Regex.IsMatch(challenge, @"\A[A-Za-z0-9_-]{43}\z"))
+            return BadRequest(new { message = "Địa chỉ website hoặc yêu cầu đăng nhập không hợp lệ." });
+        var properties = new AuthenticationProperties { RedirectUri = Url.Action(nameof(ExternalCallback)) };
+        properties.SetString(ExternalAuthRedirect.OriginKey, clientOrigin);
+        properties.SetString(ExternalAuthRedirect.ChallengeKey, challenge);
+        properties.SetString(ExternalAuthRedirect.ProviderKey, provider);
         if (await schemes.GetSchemeAsync(provider) is null)
-            return StatusCode(503, new { message = $"Chưa cấu hình đăng nhập {provider}." });
-        var callback = Url.ActionLink(nameof(ExternalCallback), values: new { provider })!;
-        return Challenge(new AuthenticationProperties { RedirectUri = callback }, provider);
+            return Redirect(ExternalAuthRedirect.Destination(properties, "unavailable"));
+        return Challenge(properties, provider);
     }
 
     [HttpGet("external/callback")]
-    public async Task<IActionResult> ExternalCallback(string provider)
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> ExternalCallback()
     {
         var result = await HttpContext.AuthenticateAsync("External");
-        var email = result.Principal?.FindFirstValue(ClaimTypes.Email);
-        var name = result.Principal?.FindFirstValue(ClaimTypes.Name) ?? "";
-        var clientUrl = Environment.GetEnvironmentVariable("CLIENT_URL") ?? "http://localhost:5173";
-        if (!result.Succeeded || string.IsNullOrWhiteSpace(email))
-            return Redirect($"{clientUrl}?auth=error");
-
-        (UserResponse User, string Token) login;
-        try { login = await authService.ExternalLoginAsync(email, name); }
-        catch (InvalidOperationException)
-        {
-            await HttpContext.SignOutAsync("External");
-            return Redirect($"{clientUrl}?auth=locked");
-        }
-        Response.Cookies.Append("token", login.Token, CookieOptions());
         await HttpContext.SignOutAsync("External");
-        return Redirect($"{clientUrl}?auth=success&provider={Uri.EscapeDataString(provider)}");
+        var provider = result.Properties?.GetString(ExternalAuthRedirect.ProviderKey);
+        var challenge = result.Properties?.GetString(ExternalAuthRedirect.ChallengeKey);
+        var subject = result.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!result.Succeeded || provider is not ("Google" or "Facebook") ||
+            string.IsNullOrWhiteSpace(challenge) || string.IsNullOrWhiteSpace(subject) || subject.Length > 255)
+            return Redirect(ExternalAuthRedirect.Destination(result.Properties, "error"));
+
+        var principal = result.Principal!;
+        var emailVerified = provider == "Google" &&
+            bool.TryParse(principal.FindFirstValue(ExternalAuthRedirect.GoogleEmailVerifiedClaim), out var verified) &&
+            verified;
+        var grant = await authService.CreateExternalGrantAsync(provider, subject,
+            principal.FindFirstValue(ClaimTypes.Email), principal.FindFirstValue(ClaimTypes.Name), emailVerified, challenge);
+        return Redirect(ExternalAuthRedirect.Destination(result.Properties, "exchange", grant));
+    }
+
+    [HttpPost("external/exchange")]
+    [EnableRateLimiting("auth-otp")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> ExternalExchange(ExternalExchangeRequest request)
+    {
+        var result = await authService.ExchangeExternalGrantAsync(request);
+        if (result.ErrorStatus != 0)
+            return StatusCode(result.ErrorStatus, new { message = result.Message });
+        if (result.RequiresVerification)
+            return Accepted(new { requiresVerification = true });
+        Response.Cookies.Append("token", result.AccessToken!, CookieOptions());
+        return Ok(new { user = result.User, accessToken = result.AccessToken });
     }
 
     private CookieOptions CookieOptions(bool remember = false)

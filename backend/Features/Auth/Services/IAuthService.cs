@@ -12,6 +12,8 @@ public interface IAuthService
     Task<(bool Success, string? Error)> ResetPasswordAsync(ResetPasswordRequest request);
     Task<(bool Success, string? Error)> ChangePasswordAsync(long userId, ChangePasswordRequest request);
     Task RevokeSessionsAsync(long userId);
-    Task<(UserResponse User, string Token)> ExternalLoginAsync(string email, string fullName);
+    Task<string> CreateExternalGrantAsync(string provider, string subject, string? email, string? name,
+        bool emailVerified, string challenge);
+    Task<ExternalLoginResult> ExchangeExternalGrantAsync(ExternalExchangeRequest request);
     Task<UserResponse?> GetUserAsync(long id);
 }

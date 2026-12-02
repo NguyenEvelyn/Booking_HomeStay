@@ -6,6 +6,8 @@ namespace HomestayAuth.Api.Infrastructure.Persistence;
 public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
     public DbSet<User> Users => Set<User>();
+    public DbSet<ExternalIdentity> ExternalIdentities => Set<ExternalIdentity>();
+    public DbSet<ExternalAuthGrant> ExternalAuthGrants => Set<ExternalAuthGrant>();
     public DbSet<Homestay> Homestays => Set<Homestay>();
     public DbSet<RoomType> RoomTypes => Set<RoomType>();
     public DbSet<Room> Rooms => Set<Room>();
@@ -240,6 +242,31 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         user.Property(x => x.LockoutEnd).HasColumnName("lockout_end");
         user.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("CURRENT_TIMESTAMP");
         user.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+        var identity = modelBuilder.Entity<ExternalIdentity>();
+        identity.ToTable("external_identities");
+        identity.HasKey(x => new { x.Provider, x.Subject });
+        identity.HasIndex(x => new { x.UserId, x.Provider }).IsUnique();
+        identity.Property(x => x.Provider).HasColumnName("provider");
+        identity.Property(x => x.Subject).HasColumnName("subject");
+        identity.Property(x => x.UserId).HasColumnName("user_id");
+        identity.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+
+        var grant = modelBuilder.Entity<ExternalAuthGrant>();
+        grant.ToTable("external_auth_grants");
+        grant.HasKey(x => x.Hash);
+        grant.HasIndex(x => x.ExpiresAt);
+        grant.Property(x => x.Hash).HasColumnName("grant_hash");
+        grant.Property(x => x.Challenge).HasColumnName("challenge");
+        grant.Property(x => x.Provider).HasColumnName("provider");
+        grant.Property(x => x.Subject).HasColumnName("subject");
+        grant.Property(x => x.Email).HasColumnName("email");
+        grant.Property(x => x.FullName).HasColumnName("full_name");
+        grant.Property(x => x.EmailVerified).HasColumnName("email_verified");
+        grant.Property(x => x.ExpiresAt).HasColumnName("expires_at");
+        grant.Property(x => x.OtpHash).HasColumnName("otp_hash");
+        grant.Property(x => x.OtpAttempts).HasColumnName("otp_attempts");
+        grant.Property(x => x.LinkUserId).HasColumnName("link_user_id");
 
         var homestay = modelBuilder.Entity<Homestay>();
         homestay.ToTable("homestays");

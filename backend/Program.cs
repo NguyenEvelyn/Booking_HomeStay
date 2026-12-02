@@ -1,3 +1,4 @@
+using HomestayAuth.Api.Features.Auth;
 using HomestayAuth.Api.Features.Auth.Services;
 using HomestayAuth.Api.Features.Homestays.Services;
 using HomestayAuth.Api.Features.Recommendations;
@@ -7,6 +8,7 @@ using HomestayAuth.Api.Features.Admin.Authorization;
 using HomestayAuth.Api.Infrastructure.Persistence;
 using HomestayAuth.Api.Utilities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Diagnostics;
@@ -153,6 +155,7 @@ var authentication = builder.Services.AddAuthentication(JwtBearerDefaults.Authen
     {
         options.Cookie.Name = "homestay.external";
         options.ExpireTimeSpan = TimeSpan.FromMinutes(10);
+        options.SlidingExpiration = false;
     })
     .AddJwtBearer(options =>
     {
@@ -206,6 +209,8 @@ if (!string.IsNullOrWhiteSpace(googleClientId) && !string.IsNullOrWhiteSpace(goo
         options.ClientId = googleClientId;
         options.ClientSecret = googleClientSecret;
         options.SignInScheme = "External";
+        options.ClaimActions.MapJsonKey(ExternalAuthRedirect.GoogleEmailVerifiedClaim, "email_verified");
+        options.Events.OnRemoteFailure = ExternalAuthRedirect.RemoteFailure;
     });
 
 var facebookAppId = Environment.GetEnvironmentVariable("FACEBOOK_APP_ID");
@@ -225,13 +230,7 @@ if (!string.IsNullOrWhiteSpace(facebookAppId) && !string.IsNullOrWhiteSpace(face
         options.UserInformationEndpoint = $"https://graph.facebook.com/{graphApiVersion}/me";
         options.Scope.Add("email");
         options.Fields.Add("email");
-        options.Events.OnRemoteFailure = context =>
-        {
-            context.HandleResponse();
-            var clientUrl = Environment.GetEnvironmentVariable("CLIENT_URL") ?? "http://localhost:5173";
-            context.Response.Redirect($"{clientUrl.TrimEnd('/')}?auth=error&provider=facebook");
-            return Task.CompletedTask;
-        };
+        options.Events.OnRemoteFailure = ExternalAuthRedirect.RemoteFailure;
     });
 builder.Services.AddAuthorization(options =>
 {
@@ -273,6 +272,9 @@ if (!string.Equals(Environment.GetEnvironmentVariable("SKIP_SCHEMA_SYNC"), "true
 {
     await using var schemaScope = app.Services.CreateAsyncScope();
     var schemaDb = schemaScope.ServiceProvider.GetRequiredService<AppDbContext>();
+    using var externalAuthSchema = new StreamReader(typeof(ExternalAuthRedirect).Assembly
+        .GetManifestResourceStream("ExternalAuthSchema.sql")!);
+    await schemaDb.Database.ExecuteSqlRawAsync(await externalAuthSchema.ReadToEndAsync());
     await schemaDb.Database.ExecuteSqlRawAsync("""
         ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url VARCHAR(500);
         ALTER TABLE users ADD COLUMN IF NOT EXISTS cover_url VARCHAR(500);
