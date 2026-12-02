@@ -130,7 +130,7 @@ export default function AuthForm({
     /*
      * Xác minh OTP
      */
-    if (mode === 'verify') {
+    if (mode === 'verify' || mode === 'social-verify') {
       return onSubmit({
         code: form.verificationCode,
       });
@@ -191,7 +191,8 @@ export default function AuthForm({
   const isRegister = mode === 'register';
   const isLogin = mode === 'login';
   const isForgot = mode === 'forgot';
-  const isVerify = mode === 'verify';
+  const isSocialVerify = mode === 'social-verify';
+  const isVerify = mode === 'verify' || isSocialVerify;
   const isReset = mode === 'reset';
   const isChangePassword = mode === 'change-password';
   const phoneIsValid = /^(?:0[35789]|\+84[35789])[0-9]{8}$/.test(form.phoneNumber);
@@ -339,7 +340,9 @@ export default function AuthForm({
           {/* VERIFY */}
           {isVerify && (
             <p>
-              Nhập mã xác minh đã được gửi đến email của bạn.
+              {isSocialVerify
+                ? 'Nhập mã OTP gửi đến email của bạn để tiếp tục đăng nhập.'
+                : 'Nhập mã xác minh đã được gửi đến email của bạn.'}
             </p>
           )}
 
@@ -831,7 +834,12 @@ export default function AuthForm({
           {/* =========================
               RESEND OTP BUTTON (VERIFY)
           ========================== */}
-          {isVerify && typeof onResendVerification === 'function' && (
+          {isSocialVerify && (
+            <button type="button" className="muted-link" onClick={onSwitchMode} disabled={busy}>
+              ← Quay lại đăng nhập
+            </button>
+          )}
+          {mode === 'verify' && typeof onResendVerification === 'function' && (
             <button
               type="button"
               className="muted-link"

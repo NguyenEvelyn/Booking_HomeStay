@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 import AuthForm from '../features/auth/components/AuthForm.jsx';
 import { authApi } from '../features/auth/api/authApi.js';
+import { takeExternalCallback } from '../features/auth/api/externalAuth.js';
 
 import HomePage from '../features/home/HomePage.jsx';
 import CustomerHomestaysPage from '../features/homestays/pages/CustomerHomestaysPage.jsx';
@@ -37,6 +38,8 @@ export default function App() {
   const [developingFeature, setDevelopingFeature] = useState('');
   const [showHome, setShowHome] = useState(true);
   const [pendingEmail, setPendingEmail] = useState('');
+  const [externalProof, setExternalProof] = useState(null);
+  const loadedSession = useRef(false);
 
   /*
    * Điều hướng trang nội bộ:
@@ -130,9 +133,36 @@ export default function App() {
      CHECK USER & PAYMENT RESULT
      ========================================================= */
   useEffect(() => {
+    if (loadedSession.current) return;
+    loadedSession.current = true;
     const params = new URLSearchParams(window.location.search);
-    const authResult = params.get('auth');
-    const authProvider = params.get('provider');
+    const callback = takeExternalCallback();
+    if (callback) {
+      setShowHome(false);
+      if (callback.status !== 'exchange' || !callback.grant || !callback.verifier) {
+        setNotice({
+          type: 'error',
+          text: callback.status === 'unavailable'
+            ? 'Phương thức đăng nhập này chưa được cấu hình.'
+            : 'Không hoàn tất đăng nhập Google/Facebook. Vui lòng thử lại.',
+        });
+        return;
+      }
+      const proof = { grant: callback.grant, verifier: callback.verifier };
+      setBusy(true);
+      authApi.exchangeExternalLogin(proof)
+        .then((result) => {
+          if (result.requiresVerification) {
+            setExternalProof(proof);
+            setMode('social-verify');
+          } else {
+            completeExternalLogin(result.user);
+          }
+        })
+        .catch((error) => setNotice({ type: 'error', text: error.message }))
+        .finally(() => setBusy(false));
+      return;
+    }
 
     if (params.has('payment')) {
       const status = params.get('payment');
@@ -148,45 +178,11 @@ export default function App() {
       .me()
       .then(({ user: currentUser }) => {
         setUser(currentUser);
-        if (authResult === 'success') {
-          setShowHome(true);
-        }
         if (currentUser.role === 'Host' && params.has('homestay')) {
           setView('host');
         }
-        if (authResult) {
-          window.history.replaceState({}, '', window.location.pathname);
-        }
       })
-      .catch(() => {
-        if (authResult === 'success') {
-          setShowHome(false);
-          setMode('login');
-          setNotice({
-            type: 'error',
-            text: 'Nhà cung cấp đã xác thực nhưng Tripio chưa tạo được phiên đăng nhập. Vui lòng thử lại.',
-          });
-        }
-        if (authResult === 'error') {
-          setShowHome(false);
-          setMode('login');
-          setNotice({
-            type: 'error',
-            text: authProvider === 'facebook'
-              ? 'Facebook không hoàn tất xác thực. Hãy kiểm tra cấu hình Facebook Login và URL callback rồi thử lại.'
-              : 'Đăng nhập Google/Facebook không thành công. Hãy kiểm tra quyền truy cập và thử lại.',
-          });
-        }
-        if (authResult === 'locked') {
-          setShowHome(false);
-          setMode('login');
-          setNotice({
-            type: 'error',
-            text: 'Tài khoản đã bị khóa. Vui lòng liên hệ hỗ trợ.',
-          });
-        }
-        if (authResult) window.history.replaceState({}, '', window.location.pathname);
-      });
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -234,6 +230,7 @@ export default function App() {
      SWITCH LOGIN / REGISTER
      ========================================================= */
   const switchMode = () => {
+    setExternalProof(null);
     setMode((current) => (current === 'login' ? 'register' : 'login'));
     setNotice(null);
     setDevelopingFeature('');
@@ -252,23 +249,12 @@ export default function App() {
   /* =========================================================
      SOCIAL LOGIN
      ========================================================= */
-  const socialLogin = (provider) => {
-    if (typeof authApi.externalLogin !== 'function') {
-      setNotice({
-        type: 'error',
-        text: 'Chức năng đăng nhập mạng xã hội chưa được cấu hình trong authApi.',
-      });
-      return;
-    }
-
+  const socialLogin = async (provider) => {
     setBusy(true);
     setNotice(null);
 
     try {
-      const result = authApi.externalLogin(provider);
-      if (typeof result === 'string') {
-        window.location.href = result;
-      }
+      await authApi.externalLogin(provider);
     } catch (error) {
       setBusy(false);
       setNotice({
@@ -278,6 +264,15 @@ export default function App() {
     }
   };
 
+  function completeExternalLogin(currentUser) {
+    setUser(currentUser);
+    setView(currentUser.role === 'Host' ? 'host' : ['Admin', 'Support'].includes(currentUser.role) ? 'admin' : 'home');
+    setShowHome(true);
+    setMode('login');
+    setExternalProof(null);
+    setNotice(null);
+  }
+
   /* =========================================================
      SUBMIT AUTH FORM
      ========================================================= */
@@ -286,6 +281,12 @@ export default function App() {
     setNotice(null);
 
     try {
+      if (mode === 'social-verify' && externalProof) {
+        const result = await authApi.exchangeExternalLogin({ ...externalProof, otp: form.code });
+        completeExternalLogin(result.user);
+        return;
+      }
+
       if (mode === 'verify') {
         const result = await authApi.verifyEmail({
           email: pendingEmail,
@@ -363,6 +364,10 @@ export default function App() {
         return;
       }
     } catch (error) {
+      if (mode === 'social-verify' && [403, 409, 410, 422].includes(error.status)) {
+        setExternalProof(null);
+        setMode('login');
+      }
       setNotice({
         type: 'error',
         text: error?.message || 'Có lỗi xảy ra. Vui lòng thử lại.',
@@ -432,6 +437,7 @@ export default function App() {
      NAVIGATION HELPERS
      ========================================================= */
   const goHome = () => {
+    setExternalProof(null);
     window.history.pushState({}, '', '/');
     setView('home');
     setShowHome(true);

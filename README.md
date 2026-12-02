@@ -130,13 +130,13 @@ hãy redeploy backend. Các ảnh cũ đã lưu bằng URL localhost cần đư�
 - `POST /api/auth/forgot-password` — gửi OTP đặt lại mật khẩu qua email.
 - `POST /api/auth/reset-password` — xác minh OTP và tạo mật khẩu mới.
 - `POST /api/auth/change-password` — đổi mật khẩu khi đang đăng nhập.
-- `GET /api/auth/external/google` — bắt đầu đăng nhập Google.
-- `GET /api/auth/external/facebook` — bắt đầu đăng nhập Facebook.
+- `GET /api/auth/external/{google|facebook}` — bắt đầu OAuth với `origin` và `challenge` do web tạo.
+- `POST /api/auth/external/exchange` — đổi mã một lần thành phiên Tripio. Nếu cần xác minh email, gửi thêm `otp` trong lần gọi tiếp theo.
 
 ## Cấu hình Google và Facebook OAuth
 
-Tạo OAuth app ở Google Cloud Console và Meta for Developers, sau đó điền bốn
-biến sau trong `backend/.env` (không commit file này):
+Tạo OAuth app ở Google Cloud Console và Meta for Developers, sau đó điền cấu hình
+trong `backend/.env` khi chạy local hoặc trong biến môi trường của backend khi deploy. Giữ khóa bí mật ở backend.
 
 ```env
 GOOGLE_CLIENT_ID=
@@ -149,9 +149,26 @@ FACEBOOK_GRAPH_API_VERSION=v26.0
 Khai báo callback URL trong trang quản trị của từng nhà cung cấp:
 
 - Google: `http://localhost:5000/signin-google`
-- Facebook: `http://localhost:5000/signin-facebook`
+- Facebook: `http://localhost:5000/signin-facebook` nếu app Meta cho phép callback localhost. Nếu cần HTTPS, dùng URL HTTPS của backend staging.
 
-Khi deploy, thay `localhost:5000` bằng domain HTTPS của backend.
+Khi deploy, khai báo chính xác URI `https://<backend>/signin-google` và
+`https://<backend>/signin-facebook` trong các dashboard tương ứng. Đặt
+`CLIENT_URL` thành origin web Tripio, `CLIENT_URLS` cho các origin web bổ sung
+và `VITE_API_URL=https://<backend>/api` lúc build frontend.
+
+Backend tự tạo bảng OAuth lúc khởi động. Nếu đặt `SKIP_SCHEMA_SYNC=true`,
+chạy [migration OAuth](backend/Infrastructure/Persistence/Migrations/20261201_external_auth.sql)
+trước khi deploy backend. Deploy backend trước frontend vì hai phía dùng API đổi mã mới.
+
+Điền cấu hình SMTP để gửi OTP. Email đã có trên Tripio cần OTP khi liên kết lần
+đầu. Tài khoản mới cần OTP nếu nhà cung cấp chưa xác minh email, bao gồm Facebook.
+Tài khoản đã liên kết đăng nhập bằng ID của nhà cung cấp. Facebook cần cung cấp
+email trong lần đăng ký hoặc liên kết đầu tiên.
+
+Thử từ trang Đăng nhập và Đăng ký vào từng nhà cung cấp, với tài khoản mới và
+tài khoản đã liên kết. Sau xác thực, kiểm tra `/api/auth/me` và tải lại trang
+trong trình duyệt chặn cookie bên thứ ba. Kiểm tra thêm OTP sai, OTP hết hạn và
+hủy trên màn hình của nhà cung cấp.
 
 ## Vai trò và phân quyền
 

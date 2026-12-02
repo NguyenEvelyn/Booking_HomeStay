@@ -4,6 +4,7 @@ import {
   clearAccessToken,
   saveAccessToken
 } from '../../../shared/api/apiClient.js';
+import { startExternalLogin } from './externalAuth.js';
 
 export const authApi = {
   register: (body) => apiClient('/auth/register', { method: 'POST', body: JSON.stringify(body) }),
@@ -29,5 +30,12 @@ export const authApi = {
     }
   },
   me: () => apiClient('/auth/me'),
-  externalLogin: (provider) => { window.location.href = `${API_URL}/auth/external/${provider}`; }
+  externalLogin: (provider) => startExternalLogin(API_URL, provider),
+  exchangeExternalLogin: async (body) => {
+    const result = await apiClient('/auth/external/exchange', {
+      method: 'POST', body: JSON.stringify(body)
+    });
+    saveAccessToken(result.accessToken);
+    return result;
+  },
 };

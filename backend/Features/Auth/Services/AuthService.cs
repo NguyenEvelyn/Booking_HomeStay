@@ -11,7 +11,7 @@ using Npgsql;
 
 namespace HomestayAuth.Api.Features.Auth.Services;
 
-public class AuthService(AppDbContext db, IEmailOtpSender emailSender, IWebHostEnvironment environment) : IAuthService
+public partial class AuthService(AppDbContext db, IEmailOtpSender emailSender, IWebHostEnvironment environment) : IAuthService
 {
     public async Task<(UserResponse? User, string? VerificationCode)> RegisterAsync(RegisterRequest request)
     {
@@ -233,41 +233,6 @@ public class AuthService(AppDbContext db, IEmailOtpSender emailSender, IWebHostE
         ClearPasswordReset(user);
         await db.SaveChangesAsync();
         return (true, null);
-    }
-
-    public async Task<(UserResponse User, string Token)> ExternalLoginAsync(string email, string fullName)
-    {
-        email = email.Trim().ToLowerInvariant();
-        var user = await db.Users.SingleOrDefaultAsync(x => x.Email == email);
-        if (user is null)
-        {
-            user = new User
-            {
-                FullName = string.IsNullOrWhiteSpace(fullName) ? email.Split('@')[0] : fullName.Trim(),
-                Email = email,
-                PasswordHash = null,
-                Role = "Customer",
-                Status = "Active",
-                CreatedAt = DateTime.UtcNow,
-                UpdatedAt = DateTime.UtcNow
-            };
-            db.Users.Add(user);
-            await db.SaveChangesAsync();
-        }
-        if (user.Status == "Unverified")
-        {
-            user.Status = "Active";
-            user.EmailVerifiedAt = DateTime.UtcNow;
-            user.EmailVerificationCodeHash = null;
-            user.EmailVerificationExpiresAt = null;
-            user.EmailVerificationSentAt = null;
-            user.EmailVerificationFailedAttempts = 0;
-            user.FailedLoginAttempts = 0;
-            user.LockoutEnd = null;
-            await db.SaveChangesAsync();
-        }
-        if (user.Status != "Active") throw new InvalidOperationException("Tài khoản đã bị khóa.");
-        return (ToResponse(user), CreateToken(user));
     }
 
     public async Task RevokeSessionsAsync(long userId)
