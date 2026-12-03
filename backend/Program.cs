@@ -110,6 +110,7 @@ builder.Services.AddScoped<HomestayAuth.Api.Features.Bookings.NoShowService>();
 builder.Services.AddScoped<HomestayAuth.Api.Features.Bookings.DealService>();
 builder.Services.AddScoped<HomestayAuth.Api.Features.Bookings.OccupancySuggestionService>();
 builder.Services.AddHostedService<HomestayAuth.Api.Features.Bookings.NoShowReminderWorker>();
+builder.Services.AddHttpClient("TransactionalEmail", client => client.Timeout = TimeSpan.FromSeconds(15));
 builder.Services.AddSingleton<IEmailOtpSender, EmailOtpSender>();
 // Render (and similar hosts) terminate TLS at a proxy, so without this every request appears to come
 // from the proxy IP over http: rate limits become global and OAuth builds http callback URLs.
