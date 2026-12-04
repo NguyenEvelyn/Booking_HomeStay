@@ -19,7 +19,7 @@ public sealed record CreateBookingRequest(long RoomTypeId, DateOnly CheckInDate,
     string? CustomerNote, string? RecommendationSessionId = null, IReadOnlyList<int>? ChildAges = null, string? PaymentOption = null,
     int? DayUseHours = null, BookingGuestInput? PrimaryGuest = null, IReadOnlyList<BookingGuestInput>? Companions = null,
     bool DeclareCompanionsLater = false, bool PrivacyAccepted = false, bool PolicyAccepted = false, string? VoucherCode = null,
-    long? ExpectedDealId = null, int? TallChildren = null, int? SmallChildren = null);
+    long? ExpectedDealId = null, int? TallChildren = null, int? SmallChildren = null, long? CheckoutHoldId = null);
 public sealed record CancelBookingRequest(string Reason);
 public sealed record UpdateGuestDeclarationsRequest(IReadOnlyList<BookingGuestInput> Guests, bool PrivacyAccepted);
 public sealed record UpdateBookingContactRequest(string ContactName, string Phone, string? Email, string? GuestName);
@@ -123,7 +123,20 @@ public sealed class BookingsController(AppDbContext db, VnPayService vnPay, Paym
     [AllowAnonymous]
     [EnableRateLimiting("booking-quote")]
     [HttpPost("quote")]
-    public async Task<IActionResult> Quote(CreateBookingRequest request)
+    public Task<IActionResult> Quote(CreateBookingRequest request) => QuoteCore(request, false);
+
+    [Authorize(Roles = "Customer,Host")]
+    [HttpPost("checkout-hold")]
+    public Task<IActionResult> CreateCheckoutHold(CreateBookingRequest request) => QuoteCore(request, true);
+
+    private Task<Booking?> FindCheckoutHold(CreateBookingRequest request, long customerId, DateOnly inventoryCheckOut) =>
+        db.Bookings.Include(b => b.Details).SingleOrDefaultAsync(b =>
+            b.Id == request.CheckoutHoldId && b.CustomerId == customerId && b.BookingCode.StartsWith("HLD")
+            && b.Status == BookingStatus.Hold && b.HoldExpiresAt > DateTime.UtcNow
+            && b.CheckInDate == request.CheckInDate && b.CheckOutDate == inventoryCheckOut
+            && b.Details.Count == request.Quantity && b.Details.All(d => d.RoomTypeId == request.RoomTypeId));
+
+    private async Task<IActionResult> QuoteCore(CreateBookingRequest request, bool reserve)
     {
         var isDayUse = request.CheckOutDate == request.CheckInDate && request.DayUseHours is > 0;
         if (request.CheckOutDate < request.CheckInDate || request.CheckInDate < BookingRules.Today)
@@ -143,7 +156,25 @@ public sealed class BookingsController(AppDbContext db, VnPayService vnPay, Paym
         var inventoryCheckOut = isDayUse ? request.CheckInDate.AddDays(1) : request.CheckOutDate;
         var party = PartyOf(request, policy);
         if (await OccupancyProblem(request, roomType, party, inventoryCheckOut) is { } occupancyProblem) return occupancyProblem;
-        var available = (await BookingAvailability.AvailableRoomIds(db, roomType.Id, request.CheckInDate, inventoryCheckOut, DateTime.UtcNow)).Count;
+        var quoteCustomerId = long.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var parsedCustomerId) ? parsedCustomerId : (long?)null;
+        await using var transaction = reserve ? await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted) : null;
+        long? previousHoldId = null;
+        if (reserve)
+        {
+            if (quoteCustomerId is not long customerId) return Unauthorized();
+            await AdvisoryLocks.CheckoutCustomer(db, customerId);
+            await AdvisoryLocks.RoomType(db, roomType.Id);
+            previousHoldId = await db.Bookings.Where(b => b.CustomerId == customerId && b.BookingCode.StartsWith("HLD")
+                && b.Status == BookingStatus.Hold && b.HoldExpiresAt > DateTime.UtcNow)
+                .Select(b => (long?)b.Id).FirstOrDefaultAsync();
+            request = request with { CheckoutHoldId = previousHoldId };
+        }
+        var hold = request.CheckoutHoldId.HasValue && quoteCustomerId.HasValue
+            ? await FindCheckoutHold(request, quoteCustomerId.Value, inventoryCheckOut) : null;
+        if (!reserve && request.CheckoutHoldId.HasValue && hold is null)
+            return Conflict(new { message = "Lượt giữ phòng đã hết hạn. Vui lòng đặt lại." });
+        var availableIds = await BookingAvailability.AvailableRoomIds(db, roomType.Id, request.CheckInDate, inventoryCheckOut, DateTime.UtcNow, hold?.Id ?? previousHoldId);
+        var available = availableIds.Count;
         if (available < request.Quantity)
         {
             db.BookingConflictEvents.Add(new BookingConflictEvent { CustomerId = long.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var customerId) ? customerId : null,
@@ -158,7 +189,6 @@ public sealed class BookingsController(AppDbContext db, VnPayService vnPay, Paym
             return BadRequest(new { message = "Phòng đang bán giá deal phút chót nên không áp dụng thêm voucher." });
         var price = pricingService.Calculate(roomType, request.CheckInDate, request.CheckOutDate, request.AdultCount, request.ChildCount,
             request.Quantity, request.ChildAges, request.PaymentOption, periods, policy, BookingRules.Today, request.DayUseHours, deal?.DiscountPercent, party);
-        var quoteCustomerId = long.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var parsedCustomerId) ? parsedCustomerId : (long?)null;
         var (voucher, voucherError) = await voucherService.Validate(request.VoucherCode, roomType.HomestayId, quoteCustomerId,
             deal is not null ? price.RoomAmount : price.RoomAmountBeforeDiscount, DateTime.UtcNow);
         if (voucherError is not null) return BadRequest(new { message = voucherError });
@@ -167,7 +197,31 @@ public sealed class BookingsController(AppDbContext db, VnPayService vnPay, Paym
             deal is not null ? price.RoomAmount : price.RoomAmountBeforeDiscount,
             price.DiscountAmount, deal is null || deal.AllowVoucher, DateTime.UtcNow);
         var extraChildren = price.Occupancy.ExtraTallChildren;
-        return Ok(new { price.Nights, quantity = request.Quantity, roomTotal = price.RoomAmount, extraGuestCount = price.ExtraAdults + extraChildren,
+        if (reserve && hold is null)
+        {
+            var now = DateTime.UtcNow;
+            if (previousHoldId.HasValue)
+                await db.Bookings.Where(b => b.Id == previousHoldId && b.Status == BookingStatus.Hold)
+                    .ExecuteUpdateAsync(update => update.SetProperty(b => b.Status, BookingStatus.Expired).SetProperty(b => b.UpdatedAt, now));
+            hold = new Booking
+            {
+                BookingCode = $"HLD{Guid.NewGuid():N}"[..24].ToUpperInvariant(),
+                CustomerId = quoteCustomerId!.Value, HomestayId = roomType.HomestayId,
+                CheckInDate = request.CheckInDate, CheckOutDate = inventoryCheckOut,
+                AdultCount = request.AdultCount, ChildCount = request.ChildCount,
+                Status = BookingStatus.Hold, HoldExpiresAt = now.AddMinutes(policy.HoldMinutes),
+                ReviewCreateUntil = inventoryCheckOut, ReviewEditUntil = inventoryCheckOut,
+                CreatedAt = now, UpdatedAt = now
+            };
+            foreach (var roomId in availableIds.Take(request.Quantity))
+                hold.Details.Add(new BookingDetail { RoomTypeId = roomType.Id, RoomId = roomId,
+                    Quantity = 1, NumberOfNights = Math.Max(1, price.Nights), PricePerNight = roomType.BasePrice,
+                    LineTotal = roomType.BasePrice * Math.Max(1, price.Nights) });
+            db.Bookings.Add(hold);
+            await db.SaveChangesAsync();
+        }
+        if (transaction is not null) await transaction.CommitAsync();
+        return Ok(new { checkoutHoldId = hold?.Id, holdExpiresAt = hold?.HoldExpiresAt, price.Nights, quantity = request.Quantity, roomTotal = price.RoomAmount, extraGuestCount = price.ExtraAdults + extraChildren,
             extraAdults = price.ExtraAdults, extraChildren, price.ExtraAdultFee, extraChildFee = price.ChildSurcharge,
             extraGuestFee = price.ExtraAdultFee + price.ChildSurcharge, extraFee = price.ExtraAdultFee + price.ChildSurcharge,
             subtotal = totals.Subtotal, totals.CustomerTaxPercent, totals.TaxAmount, total = totals.Total, availableRooms = available, price.BaseRoomAmount, price.SeasonalSurchargeAmount,
@@ -187,7 +241,7 @@ public sealed class BookingsController(AppDbContext db, VnPayService vnPay, Paym
     public async Task<IActionResult> GetMine()
     {
         var userId = long.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-        var items = await db.Bookings.AsNoTracking().Where(x => x.CustomerId == userId)
+        var items = await db.Bookings.AsNoTracking().Where(x => x.CustomerId == userId && !x.BookingCode.StartsWith("HLD"))
             .OrderByDescending(x => x.CreatedAt)
             .Select(x => new { x.Id, x.BookingCode, x.HomestayId, HomestayName = x.Homestay.Name,
                 HomestayImage = x.Homestay.Images.OrderByDescending(i => i.IsThumbnail).ThenBy(i => i.SortOrder).Select(i => i.ImageUrl).FirstOrDefault(),
@@ -413,6 +467,7 @@ public sealed class BookingsController(AppDbContext db, VnPayService vnPay, Paym
                 .Select(e => e.SessionId).FirstOrDefaultAsync();
         }
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+        if (request.CheckoutHoldId.HasValue) await AdvisoryLocks.CheckoutCustomer(db, userId);
         await AdvisoryLocks.RoomType(db, request.RoomTypeId);
 
         var roomType = await db.RoomTypes.Include(x => x.Rooms)
@@ -428,7 +483,11 @@ public sealed class BookingsController(AppDbContext db, VnPayService vnPay, Paym
         var party = PartyOf(request, policy);
         if (await OccupancyProblem(request, roomType, party, inventoryCheckOut) is { } occupancyProblem) return occupancyProblem;
 
-        var allocatableRooms = (await BookingAvailability.AvailableRoomIds(db, roomType.Id, request.CheckInDate, inventoryCheckOut, DateTime.UtcNow)).Take(request.Quantity).ToList();
+        var hold = request.CheckoutHoldId.HasValue ? await FindCheckoutHold(request, userId, inventoryCheckOut) : null;
+        if (request.CheckoutHoldId.HasValue && hold is null)
+            return Conflict(new { message = "Lượt giữ phòng đã hết hạn. Vui lòng đặt lại." });
+        var availableRooms = await BookingAvailability.AvailableRoomIds(db, roomType.Id, request.CheckInDate, inventoryCheckOut, DateTime.UtcNow, hold?.Id);
+        var allocatableRooms = availableRooms.Where(id => hold is null || hold.Details.Any(d => d.RoomId == id)).Take(request.Quantity).ToList();
         if (allocatableRooms.Count < request.Quantity)
         {
             db.BookingConflictEvents.Add(new BookingConflictEvent { CustomerId = userId, RoomTypeId = request.RoomTypeId,
@@ -500,9 +559,18 @@ public sealed class BookingsController(AppDbContext db, VnPayService vnPay, Paym
         }
         if (extraFee > 0) booking.AdditionalCharges.Add(new AdditionalCharge { Type = "extra_guest", Description = "Phụ thu khách vượt sức chứa cơ bản", Quantity = 1, UnitPrice = extraFee, TotalPrice = extraFee, RecordedBy = userId, CreatedAt = now });
         booking.Payments.Add(new Payment { TransactionCode = transactionCode, PaymentMethod = "VNPay", TransactionType = "Deposit", Amount = depositAmount, Status = "Pending", CreatedAt = now, UpdatedAt = now });
+        if (hold is not null)
+        {
+            if (hold.HoldExpiresAt <= now)
+                return Conflict(new { message = "Lượt giữ phòng đã hết hạn. Vui lòng đặt lại." });
+            booking.HoldExpiresAt = hold.HoldExpiresAt;
+            hold.Status = BookingStatus.Expired;
+            hold.UpdatedAt = now;
+        }
         db.Bookings.Add(booking);
         var ip = HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "127.0.0.1";
-        var paymentUrl = vnPay.CreatePaymentUrl(transactionCode, depositAmount, $"Thanh toan coc {bookingCode}", ip, policy.HoldMinutes);
+        var paymentMinutes = Math.Max(1, (int)Math.Ceiling((booking.HoldExpiresAt!.Value - now).TotalMinutes));
+        var paymentUrl = vnPay.CreatePaymentUrl(transactionCode, depositAmount, $"Thanh toan coc {bookingCode}", ip, paymentMinutes);
         await db.SaveChangesAsync();
         if (voucherApplied)
         {
@@ -527,7 +595,7 @@ public sealed class BookingsController(AppDbContext db, VnPayService vnPay, Paym
         await BookingAvailability.LockBooking(db, bookingId);
         var userId = long.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
         var booking = await db.Bookings.Include(x => x.Details)
-            .SingleOrDefaultAsync(x => x.Id == bookingId && x.CustomerId == userId);
+            .SingleOrDefaultAsync(x => x.Id == bookingId && x.CustomerId == userId && !x.BookingCode.StartsWith("HLD"));
         if (booking is null) return NotFound(new { message = "Không tìm thấy booking." });
         if (booking.Status is not (BookingStatus.Hold or BookingStatus.PaymentFailed or BookingStatus.Expired)) return BadRequest(new { message = "Booking này không thể thanh toán lại." });
         if (booking.CheckInDate < BookingRules.Today) return BadRequest(new { message = "Ngày nhận phòng đã qua." });

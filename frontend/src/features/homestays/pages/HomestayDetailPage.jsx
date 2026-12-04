@@ -288,6 +288,7 @@ export default function HomestayDetailPage({ id, initialSearch, user, onOpenHome
   const [reviewTimeFilter, setReviewTimeFilter] = useState('all');
   const [reviewSort, setReviewSort] = useState('newest');
   const [paymentExpiresAt, setPaymentExpiresAt] = useState(null);
+  const [checkoutHoldId, setCheckoutHoldId] = useState(null);
   const [paymentSecondsLeft, setPaymentSecondsLeft] = useState(15 * 60);
   const [priceQuote, setPriceQuote] = useState(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
@@ -491,7 +492,8 @@ export default function HomestayDetailPage({ id, initialSearch, user, onOpenHome
         customerNote: null,
         dayUseHours: sameDayUse ? dayUseHours : null,
         paymentOption,
-        voucherCode: appliedVoucherCode || null
+        voucherCode: appliedVoucherCode || null,
+        checkoutHoldId: showPaymentPage ? checkoutHoldId : null,
       }).then((quote) => {
         if (active) {
           setPriceQuote(quote);
@@ -524,7 +526,7 @@ export default function HomestayDetailPage({ id, initialSearch, user, onOpenHome
       active = false;
       window.clearTimeout(timer);
     };
-  }, [selectedRoom?.id, arrival, departure, adultCount, childCount, smallChildCount, roomQuantity, dayUseHours, paymentOption, appliedVoucherCode, policy?.document?.dayUse?.enabled, refreshKey, isOwnHomestay]);
+  }, [selectedRoom?.id, arrival, departure, adultCount, childCount, smallChildCount, roomQuantity, dayUseHours, paymentOption, appliedVoucherCode, policy?.document?.dayUse?.enabled, refreshKey, isOwnHomestay, showPaymentPage, checkoutHoldId]);
 
   useEffect(() => {
     if (!selectedRoom?.id) { setRoomCalendarData(null); return undefined; }
@@ -815,8 +817,14 @@ export default function HomestayDetailPage({ id, initialSearch, user, onOpenHome
     if (!isDayUse && bookingNights < 1) { setBookingError('Ngày trả phòng phải sau ngày nhận phòng.'); return; }
     setBookingBusy(true); setBookingError('');
     try {
-      const quote = await bookingApi.quote({ roomTypeId: selectedRoom.id, checkInDate: arrival, checkOutDate: departure, adultCount, childCount, tallChildren: tallChildCount, smallChildren: Math.min(smallChildCount, childCount), quantity: roomQuantity, customerNote: null, dayUseHours: isDayUse ? dayUseHours : null, paymentOption, voucherCode: appliedVoucherCode || null });
-      setPriceQuote(quote); setPaymentExpiresAt(Date.now() + 15 * 60 * 1000); setPaymentSecondsLeft(15 * 60); setShowPaymentPage(true); window.scrollTo(0, 0);
+      const quote = await bookingApi.checkoutHold({ roomTypeId: selectedRoom.id, checkInDate: arrival, checkOutDate: departure, adultCount, childCount, tallChildren: tallChildCount, smallChildren: Math.min(smallChildCount, childCount), quantity: roomQuantity, customerNote: null, dayUseHours: isDayUse ? dayUseHours : null, paymentOption, voucherCode: appliedVoucherCode || null, checkoutHoldId });
+      const expiresAt = Date.parse(quote.holdExpiresAt);
+      setPriceQuote(quote);
+      setCheckoutHoldId(quote.checkoutHoldId);
+      setPaymentExpiresAt(expiresAt);
+      setPaymentSecondsLeft(Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000)));
+      setShowPaymentPage(true);
+      window.scrollTo(0, 0);
     } catch (quoteError) { setBookingError(quoteError.message); setOccupancyIssue(quoteError.data?.suggestions ? { message: quoteError.message, suggestions: quoteError.data.suggestions } : null); }
     finally { setBookingBusy(false); }
   };
@@ -884,7 +892,7 @@ export default function HomestayDetailPage({ id, initialSearch, user, onOpenHome
       const contactNote = [`Email: ${guestInfo.email.trim()}`, `Điện thoại: ${guestInfo.countryCode} ${guestInfo.phone.trim()}`, guestInfo.arrivalTime ? `Giờ nhận phòng dự kiến: ${guestInfo.arrivalTime}` : 'Giờ nhận phòng dự kiến: Chưa biết', guestInfo.note.trim() ? `Ghi chú: ${guestInfo.note.trim()}` : ''].filter(Boolean).join('\n');
       const primaryGuest = { type:'adult', fullName:`${guestInfo.firstName.trim()} ${guestInfo.lastName.trim()}`, birthDate:guestInfo.birthDate, gender:guestInfo.gender, nationality:guestInfo.country, documentType:guestInfo.documentType, documentNumber:guestInfo.documentNumber, address:guestInfo.address, accompanyingAdult:null };
       const guestDeclarations = companions.map(item=>({ type:item.type, fullName:item.fullName, birthDate:item.birthDate||null, gender:item.gender, nationality:item.nationality, documentType:item.documentType, documentNumber:item.documentNumber||null, address:item.sameAddress?guestInfo.address:null, accompanyingAdult:item.type==='child'?item.accompanyingAdult:null }));
-      const result = await bookingApi.createVnPayPayment({ roomTypeId: selectedRoom.id, checkInDate: arrival, checkOutDate: departure, adultCount, childCount, tallChildren: tallChildCount, smallChildren: Math.min(smallChildCount, childCount), quantity: roomQuantity, customerNote: contactNote, recommendationSessionId: recommendationSessionId(), dayUseHours: isDayUse ? dayUseHours : null, paymentOption, primaryGuest, companions:guestDeclarations, declareCompanionsLater:declareLater, privacyAccepted, policyAccepted, voucherCode: appliedVoucherCode || null, expectedDealId: priceQuote?.deal?.id ?? null });
+      const result = await bookingApi.createVnPayPayment({ roomTypeId: selectedRoom.id, checkInDate: arrival, checkOutDate: departure, adultCount, childCount, tallChildren: tallChildCount, smallChildren: Math.min(smallChildCount, childCount), quantity: roomQuantity, customerNote: contactNote, recommendationSessionId: recommendationSessionId(), dayUseHours: isDayUse ? dayUseHours : null, paymentOption, primaryGuest, companions:guestDeclarations, declareCompanionsLater:declareLater, privacyAccepted, policyAccepted, voucherCode: appliedVoucherCode || null, expectedDealId: priceQuote?.deal?.id ?? null, checkoutHoldId });
       window.location.assign(result.paymentUrl);
     } catch (error) { setBookingError(error.message); setBookingBusy(false); }
   };
@@ -903,7 +911,7 @@ export default function HomestayDetailPage({ id, initialSearch, user, onOpenHome
     };
     return <main className="payment-page">
       <CustomerNav active="homestays" user={user} onHome={onHome} onHomestays={onBack} onBookings={onBookings} onFavorites={onFavorites} onAccount={onAccount} onChangePassword={onChangePassword} onLogout={onLogout} {...accountLinks} />
-      <div className={`payment-countdown ${paymentSecondsLeft <= 60 ? 'urgent' : ''}`} role="timer" aria-live="polite"><span>{paymentSecondsLeft > 0 ? 'Chúng tôi đang giữ giá cho quý khách...' : 'Thời gian giữ giá đã hết'}</span><i>◷</i><strong>{countdown}</strong></div>
+      <div className={`payment-countdown ${paymentSecondsLeft <= 60 ? 'urgent' : ''}`} role="timer" aria-live="polite"><span>{paymentSecondsLeft > 0 ? 'Phòng đang được giữ cho quý khách' : 'Thời gian giữ phòng đã hết'}</span><i>◷</i><strong>{countdown}</strong></div>
       <nav className="room-breadcrumb" aria-label="Đường dẫn trang"><button onClick={onHome}>Trang chủ</button><span>›</span><button onClick={onBack}>Homestay</button><span>›</span><button onClick={() => setShowPaymentPage(false)}>{selectedRoom.name}</button><span>›</span><strong>Thanh toán</strong></nav>
       <section className="payment-shell">
         <button className="room-back-button" onClick={() => { setShowPaymentPage(false); window.scrollTo(0, 0); }}>← Quay lại thông tin phòng</button>
@@ -1562,10 +1570,10 @@ export default function HomestayDetailPage({ id, initialSearch, user, onOpenHome
                 <button
                   className="booking-primary-action"
                   type="button"
-                  disabled={!hasValidStayDates || selectedRoomAvailableCount === 0 || quoteLoading}
+                  disabled={bookingBusy || !hasValidStayDates || selectedRoomAvailableCount === 0 || quoteLoading}
                   onClick={openPaymentPage}
                 >
-                  {quoteLoading?'Đang cập nhật giá…':!hasValidStayDates?'Chọn ngày để kiểm tra':isDayUse?'Đặt phòng trong ngày':(selectedRoomAvailableCount > 0?'Tiếp tục thanh toán →':'Phòng đã hết trong ngày đã chọn')}
+                  {bookingBusy?'Đang giữ phòng…':quoteLoading?'Đang cập nhật giá…':!hasValidStayDates?'Chọn ngày để kiểm tra':isDayUse?'Đặt phòng trong ngày':(selectedRoomAvailableCount > 0?'Đặt phòng →':'Phòng đã hết trong ngày đã chọn')}
                 </button>
                 <em className="booking-reassurance">♢ Chưa phát sinh giao dịch ở bước này</em>
                 </>}
