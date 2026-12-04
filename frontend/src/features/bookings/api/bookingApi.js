@@ -2,6 +2,7 @@ import { apiClient } from '../../../shared/api/apiClient.js';
 
 export const bookingApi = {
   quote: (payload) => apiClient('/bookings/quote', { method: 'POST', body: JSON.stringify(payload) }),
+  checkoutHold: (payload) => apiClient('/bookings/checkout-hold', { method: 'POST', body: JSON.stringify(payload) }),
   mine: () => apiClient('/bookings/mine'),
   detail: (id) => apiClient(`/bookings/${id}`),
   additionalCharges: (id) => apiClient(`/bookings/${id}/additional-charges`),
