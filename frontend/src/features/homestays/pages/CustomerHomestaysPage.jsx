@@ -134,6 +134,9 @@ export default function CustomerHomestaysPage({ user, onBack, onOpen, onBookings
     const requestId = ++latestRequest.current;
     setLoading(true);
     setError('');
+    setRecommendations([]);
+    setRecommendationModelVersion('');
+    setRecommendationError('');
     try {
       if ((checkIn && !checkOut) || (!checkIn && checkOut)) throw new Error('Vui lòng chọn đầy đủ ngày nhận và ngày trả phòng.');
       if (checkIn && checkOut && checkOut < checkIn) throw new Error('Ngày trả phòng không được trước ngày nhận phòng.');
@@ -143,9 +146,11 @@ export default function CustomerHomestaysPage({ user, onBack, onOpen, onBookings
       // để trang chi tiết áp dụng chính sách và mức giá theo giờ.
       const availabilityCheckOut = isDayUseSearch ? dateAfter(checkIn) : checkOut;
 
-      const [catalogResult, recommendationResult] = await Promise.allSettled([
-        homestayApi.list({ ...criteria(targetPage), checkOut: availabilityCheckOut, page: favoritesOnly ? 1 : targetPage, pageSize: favoritesOnly ? 100 : 12 }),
-        homestayApi.recommendations({
+      // Start both requests together, but do not make the main catalogue wait for
+      // the more expensive recommendation query. This keeps the page usable even
+      // when the AI service/database is warming up.
+      const catalogPromise = homestayApi.list({ ...criteria(targetPage), checkOut: availabilityCheckOut, page: favoritesOnly ? 1 : targetPage, pageSize: favoritesOnly ? 100 : 12 });
+      const recommendationPromise = homestayApi.recommendations({
               search,
               location,
               checkIn,
@@ -159,13 +164,13 @@ export default function CustomerHomestaysPage({ user, onBack, onOpen, onBookings
               roomType,
               minRating,
               topK: 5,
-            }),
-      ]);
+            }).then(
+              (value) => ({ status: 'fulfilled', value }),
+              (reason) => ({ status: 'rejected', reason })
+            );
 
+      const rawResponse = await catalogPromise;
       if (requestId !== latestRequest.current) return;
-      if (catalogResult.status === 'rejected') throw catalogResult.reason;
-
-      const rawResponse = catalogResult.value;
       const favoriteIds = readFavoriteIds();
       const favoriteItems = favoritesOnly
         ? rawResponse.items.filter((item) => favoriteIds.includes(Number(item.id)))
@@ -182,7 +187,10 @@ export default function CustomerHomestaysPage({ user, onBack, onOpen, onBookings
         })),
       });
       setPage(targetPage);
+      setLoading(false);
 
+      const recommendationResult = await recommendationPromise;
+      if (requestId !== latestRequest.current) return;
       setRecommendations(
         recommendationResult.status === 'fulfilled'
           ? (recommendationResult.value.items || []).map((item) => ({
