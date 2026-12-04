@@ -264,23 +264,28 @@ public sealed class HostRegistrationController(AppDbContext db, IAuditLogService
                         CreatedAt = now,
                         UpdatedAt = now,
                     };
-                    db.Homestays.Add(homestay);
-                    await db.SaveChangesAsync();
-
                     // Gán ảnh nếu có
                     if (root.TryGetProperty("images", out var imgs) && imgs.ValueKind == JsonValueKind.Array)
                     {
                         int order = 0;
                         foreach (var img in imgs.EnumerateArray())
                         {
-                            var url = img.ValueKind == JsonValueKind.String ? img.GetString()?.Trim() : null;
+                            // The current wizard stores URL strings. Accept the object shape used by
+                            // older clients as well, otherwise an image visible in the application is
+                            // silently lost when the approved application becomes a listing.
+                            var url = img.ValueKind switch
+                            {
+                                JsonValueKind.String => img.GetString()?.Trim(),
+                                JsonValueKind.Object when img.TryGetProperty("url", out var imageUrl) => imageUrl.GetString()?.Trim(),
+                                JsonValueKind.Object when img.TryGetProperty("imageUrl", out var legacyImageUrl) => legacyImageUrl.GetString()?.Trim(),
+                                _ => null
+                            };
                             // Older applications may hold base64 data URLs that do not fit image_url; skip them
                             // instead of failing the whole approval.
                             if (ImageUpload.IsAllowedUrl(url))
                             {
-                                db.HomestayImages.Add(new HomestayImage
+                                homestay.Images.Add(new HomestayImage
                                 {
-                                    HomestayId = homestay.Id,
                                     ImageUrl = url!,
                                     Caption = order == 0 ? "Ảnh bìa chính homestay" : $"Ảnh homestay #{order + 1}",
                                     IsThumbnail = order == 0,
@@ -293,10 +298,14 @@ public sealed class HostRegistrationController(AppDbContext db, IAuditLogService
 
                     // Gán hạng phòng nếu có
                     string roomTypeName = root.TryGetProperty("roomTypeName", out var rt) ? rt.GetString() ?? "Phòng tiêu chuẩn" : "Phòng tiêu chuẩn";
-                    decimal basePrice = root.TryGetProperty("roomBasePrice", out var bp) && bp.TryGetDecimal(out var decBp) ? decBp : 500000;
+                    decimal basePrice = 500000;
+                    if (root.TryGetProperty("roomBasePrice", out var bp))
+                    {
+                        if (bp.ValueKind == JsonValueKind.Number && !bp.TryGetDecimal(out basePrice)) basePrice = 500000;
+                        else if (bp.ValueKind == JsonValueKind.String && !decimal.TryParse(bp.GetString(), out basePrice)) basePrice = 500000;
+                    }
                     var roomType = new RoomType
                     {
-                        HomestayId = homestay.Id,
                         Name = roomTypeName,
                         Description = $"{roomTypeName} tiện nghi.",
                         BasePrice = basePrice,
@@ -308,12 +317,8 @@ public sealed class HostRegistrationController(AppDbContext db, IAuditLogService
                         CreatedAt = now,
                         UpdatedAt = now,
                     };
-                    db.RoomTypes.Add(roomType);
-                    await db.SaveChangesAsync();
-
-                    db.Rooms.Add(new Room
+                    roomType.Rooms.Add(new Room
                     {
-                        RoomTypeId = roomType.Id,
                         RoomNumber = "101",
                         FloorNumber = 1,
                         Status = "Available",
@@ -321,11 +326,15 @@ public sealed class HostRegistrationController(AppDbContext db, IAuditLogService
                         CreatedAt = now,
                         UpdatedAt = now,
                     });
+                    homestay.RoomTypes.Add(roomType);
+                    db.Homestays.Add(homestay);
                 }
             }
-            catch
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
             {
-                // Bỏ qua lỗi phụ nếu dữ liệu homestay kèm theo không chuẩn
+                // A malformed optional listing must not block the account approval. Because the
+                // listing graph is saved only after it is fully built, this cannot leave behind a
+                // half-created homestay with no images or rooms.
             }
         }
 
